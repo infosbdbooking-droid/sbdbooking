@@ -330,17 +330,109 @@ $(document).ready(function () {
         );
     }
 
-    function geocodeAddress(address, callback) {
-        if (!address) return;
+    let pickupBiasBounds = null;
+    let returnPickupAuto = null;
+    let returnDropAuto = null;
+    const stopAutocompleteInstances = [];
+
+    function getFrontendBiasCenter() {
+        const pLat = parseFloat($("#pickup_lat").val()) || 0;
+        const pLng = parseFloat($("#pickup_lng").val()) || 0;
+        if (pLat && pLng) return { lat: pLat, lng: pLng };
+        const dLat = parseFloat($("#drop_lat").val()) || 0;
+        const dLng = parseFloat($("#drop_lng").val()) || 0;
+        if (dLat && dLng) return { lat: dLat, lng: dLng };
+        return null;
+    }
+
+    function getBiasBounds(ref) {
+        if (!ref || typeof google === 'undefined' || !google.maps) return null;
+        return new google.maps.LatLngBounds(
+            { lat: ref.lat - 0.45, lng: ref.lng - 0.45 },
+            { lat: ref.lat + 0.45, lng: ref.lng + 0.45 }
+        );
+    }
+
+    function applyFrontendPickupBias(lat, lng) {
+        if (!lat || !lng || typeof google === 'undefined' || !google.maps) return;
+        pickupBiasBounds = getBiasBounds({ lat: lat, lng: lng });
+        [dropAutocomplete, returnPickupAuto, returnDropAuto, ...stopAutocompleteInstances].forEach(ac => {
+            if (ac && typeof ac.setBounds === 'function') {
+                ac.setBounds(pickupBiasBounds);
+            }
+        });
+    }
+
+    function formatPlaceDisplay(place) {
+        if (!place) return '';
+        if (place.name && place.formatted_address) {
+            return place.formatted_address.toLowerCase().includes(place.name.toLowerCase())
+                ? place.formatted_address
+                : place.name + ', ' + place.formatted_address;
+        }
+        return place.formatted_address || place.name || '';
+    }
+
+    function geocodeAddress(address, callback, onFail) {
+        if (!address || !address.trim()) {
+            if (onFail) onFail();
+            return;
+        }
+        const ref = getFrontendBiasCenter();
+        const biasBounds = getBiasBounds(ref);
         const geocoder = new google.maps.Geocoder();
-        geocoder.geocode({ address: address, componentRestrictions: { country: "in" } }, function (results, status) {
+        const geoRequest = { address: address, componentRestrictions: { country: "in" } };
+        if (biasBounds) geoRequest.bounds = biasBounds;
+
+        const finishWithPlaceSearch = (fallbackGeo) => {
+            if (ref && map && google.maps.places && google.maps.places.PlacesService) {
+                const ps = new google.maps.places.PlacesService(map);
+                ps.findPlaceFromQuery({
+                    query: address,
+                    fields: ['geometry', 'formatted_address', 'name'],
+                    locationBias: new google.maps.Circle({ center: ref, radius: 50000 })
+                }, function (places, pStatus) {
+                    if (pStatus === google.maps.places.PlacesServiceStatus.OK && places && places[0] && places[0].geometry) {
+                        const pLat = places[0].geometry.location.lat();
+                        const pLng = places[0].geometry.location.lng();
+                        const pDist = getDistanceKm(ref.lat, ref.lng, pLat, pLng);
+                        const pAddr = formatPlaceDisplay(places[0]);
+                        const inIndia = !places[0].formatted_address || places[0].formatted_address.toLowerCase().includes('india');
+
+                        if (inIndia && (!fallbackGeo || pDist < fallbackGeo.dist) && pDist <= 200) {
+                            callback(pLat, pLng, pAddr);
+                            return;
+                        }
+                    }
+                    if (fallbackGeo) {
+                        callback(fallbackGeo.lat, fallbackGeo.lng, fallbackGeo.addr);
+                    } else if (onFail) {
+                        onFail();
+                    }
+                });
+                return;
+            }
+            if (fallbackGeo) {
+                callback(fallbackGeo.lat, fallbackGeo.lng, fallbackGeo.addr);
+            } else if (onFail) {
+                onFail();
+            }
+        };
+
+        geocoder.geocode(geoRequest, function (results, status) {
+            let geoResult = null;
             if (status === "OK" && results[0]) {
                 const lat = results[0].geometry.location.lat();
                 const lng = results[0].geometry.location.lng();
-                callback(lat, lng);
-            } else {
-                console.warn("Geocoding failed for: " + address + " Status: " + status);
+                const dist = ref ? getDistanceKm(ref.lat, ref.lng, lat, lng) : 0;
+                geoResult = { lat, lng, addr: results[0].formatted_address || address, dist };
+
+                if (!ref || dist <= 100) {
+                    callback(lat, lng, geoResult.addr);
+                    return;
+                }
             }
+            finishWithPlaceSearch(geoResult);
         });
     }
 
@@ -361,7 +453,9 @@ $(document).ready(function () {
             resetReturnSection();
         }
 
-        if (window.CAR_DATA) {
+        if ($("#pickup_lat").val() && $("#drop_lat").val()) {
+            drawRoute();
+        } else if (window.CAR_DATA) {
             renderFareBreakdown(window.CAR_DATA);
         }
     });
@@ -371,10 +465,13 @@ $(document).ready(function () {
     $("input[name='return_location_type']").on("change", function () {
         if ($(this).val() === "custom") {
             $("#customReturnLocation").removeClass("hidden");
+            if ($("#pickup_lat").val() && $("#drop_lat").val()) {
+                drawRoute();
+            }
         } else {
             // SAME AS PICKUP & DROP SELECTED
             resetReturnSection(true);
-            drawRoute(); // redraw one-way / same-location logic
+            drawRoute(); // redraw straight B → A return logic
         }
     });
 
@@ -431,7 +528,7 @@ $(document).ready(function () {
             const lat = parseFloat(row.find(".stop-lat").val()) || 0;
             const lng = parseFloat(row.find(".stop-lng").val()) || 0;
             if (address) {
-                stops.push({ address, lat, lng });
+                stops.push({ address, lat, lng, row: row });
             }
         });
         return stops;
@@ -462,7 +559,7 @@ $(document).ready(function () {
         }
     }
 
-    function addStopRow(initialAddress = "", initialLat = 0, initialLng = 0) {
+    function addStopRow(initialAddress = "", initialLat = 0, initialLng = 0, skipAutoGeocode = false) {
         const currentCount = $("#stopsContainer .stop-row").length;
         if (currentCount >= 5) {
             if (typeof showToast === "function") {
@@ -502,7 +599,11 @@ $(document).ready(function () {
         function initStopAutocomplete() {
             if (!inputEl) return;
             if (typeof google !== 'undefined' && google.maps && google.maps.places) {
-                const auto = new google.maps.places.Autocomplete(inputEl, { componentRestrictions: { country: "in" } });
+                const acOptions = { componentRestrictions: { country: "in" } };
+                if (pickupBiasBounds) acOptions.bounds = pickupBiasBounds;
+                const auto = new google.maps.places.Autocomplete(inputEl, acOptions);
+                stopAutocompleteInstances.push(auto);
+
                 auto.addListener("place_changed", function () {
                     const place = auto.getPlace();
                     const row = $(`#${rowId}`);
@@ -511,11 +612,20 @@ $(document).ready(function () {
                         row.find(".stop-lng").val(place.geometry.location.lng());
                         drawRoute();
                     } else {
-                        geocodeAddress(inputEl.value, function(lat, lng) {
+                        geocodeAddress(inputEl.value, function(lat, lng, resolvedAddr) {
                             row.find(".stop-lat").val(lat);
                             row.find(".stop-lng").val(lng);
+                            if (resolvedAddr) row.find(".stop-input").val(resolvedAddr);
                             drawRoute();
                         });
+                    }
+                });
+
+                $(inputEl).on("input", function (e) {
+                    if (e && e.originalEvent && e.originalEvent.isTrusted) {
+                        const row = $(`#${rowId}`);
+                        row.find(".stop-lat").val("");
+                        row.find(".stop-lng").val("");
                     }
                 });
 
@@ -523,10 +633,11 @@ $(document).ready(function () {
                     const val = $(this).val();
                     const row = $(`#${rowId}`);
                     setTimeout(function() {
-                        if (val && !row.find(".stop-lat").val()) {
-                            geocodeAddress(val, function(lat, lng) {
+                        if (val && (!parseFloat(row.find(".stop-lat").val()) || !parseFloat(row.find(".stop-lng").val()))) {
+                            geocodeAddress(val, function(lat, lng, resolvedAddr) {
                                 row.find(".stop-lat").val(lat);
                                 row.find(".stop-lng").val(lng);
+                                if (resolvedAddr) row.find(".stop-input").val(resolvedAddr);
                                 drawRoute();
                             });
                         }
@@ -548,11 +659,12 @@ $(document).ready(function () {
 
         if (initialLat && initialLng) {
             drawRoute();
-        } else if (initialAddress && (!initialLat || !initialLng)) {
-            geocodeAddress(initialAddress, function(lat, lng) {
+        } else if (!skipAutoGeocode && initialAddress && (!initialLat || !initialLng)) {
+            geocodeAddress(initialAddress, function(lat, lng, resolvedAddr) {
                 const row = $(`#${rowId}`);
                 row.find(".stop-lat").val(lat);
                 row.find(".stop-lng").val(lng);
+                if (resolvedAddr) row.find(".stop-input").val(resolvedAddr);
                 drawRoute();
             });
         }
@@ -572,8 +684,22 @@ $(document).ready(function () {
     });
 
     /* =====================================================
-       DRAW ONE WAY (A → B) + INTERMEDIATE STOPS + SAME LOCATION × 2
+       UNIFIED ROUTE & RETURN DISTANCE CALCULATION
+       - Forward: Pickup (A) → [Intermediate Stops] → Drop (B)
+       - Return (same drop / car return): Drop (B) → Pickup (A) directly
+       - Return (custom return location): Drop (B) → [Return Pickup (C)] → [Return Drop (D)] → Pickup (A)
     ===================================================== */
+    let routeRequestSeq = 0;
+
+    function formatDurationText(totalSeconds) {
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+        let durationStr = "";
+        if (hours > 0) durationStr += `${hours} hr `;
+        durationStr += `${minutes} mins`;
+        return durationStr;
+    }
+
     function drawRoute() {
 
         const A_lat = parseFloat($("#pickup_lat").val());
@@ -583,23 +709,169 @@ $(document).ready(function () {
 
         if (!A_lat || !B_lat) return;
 
+        const currentSeq = ++routeRequestSeq;
+        const tripType = $("#trip_type").val() || "oneway";
+        const isRound = (tripType === "round");
+        const returnLocationType = $("input[name='return_location_type']:checked").val() || "same";
+
+        const C_lat = parseFloat($("#return_pickup_lat").val()) || 0;
+        const C_lng = parseFloat($("#return_pickup_lng").val()) || 0;
+        const D_lat = parseFloat($("#return_drop_lat").val()) || 0;
+        const D_lng = parseFloat($("#return_drop_lng").val()) || 0;
+
         // Collect all active intermediate stops
         const stops = getActiveFrontendStops();
-        let waypoints = [];
-        stops.forEach(s => {
-            if (s.lat && s.lng) {
-                waypoints.push({ location: new google.maps.LatLng(s.lat, s.lng), stopover: true });
-            } else if (s.address) {
-                waypoints.push({ location: s.address, stopover: true });
-            }
-        });
 
         // Show loading state
         $("#distanceKm").html('<i class="fa-solid fa-spinner fa-spin text-xs mr-1"></i> Calculating...');
         $("#travelTime").html('<i class="fa-solid fa-spinner fa-spin text-xs mr-1"></i> Calculating...');
         $("#tripDetails").removeClass("hidden").html('<div class="text-xs text-gray-500 py-1"><i class="fas fa-spinner fa-spin mr-1"></i> Fetching optimal route...</div>');
 
-        const request = {
+        const unresolvedStops = stops.filter(s => !s.lat || !s.lng);
+        if (unresolvedStops.length > 0) {
+            Promise.all(unresolvedStops.map(s => new Promise((resolve) => {
+                geocodeAddress(s.address, function (lat, lng, resolvedAddr) {
+                    s.lat = lat;
+                    s.lng = lng;
+                    if (s.row) {
+                        s.row.find(".stop-lat").val(lat);
+                        s.row.find(".stop-lng").val(lng);
+                        if (resolvedAddr) {
+                            s.address = resolvedAddr;
+                            s.row.find(".stop-input").val(resolvedAddr);
+                        }
+                    }
+                    resolve();
+                }, function () {
+                    resolve();
+                });
+            }))).then(() => {
+                if (currentSeq !== routeRequestSeq) return;
+                executeRoute();
+            });
+            return;
+        }
+
+        executeRoute();
+
+        function executeRoute() {
+        let waypoints = [];
+        let pointLabels = ["Pickup"];
+
+        stops.forEach((s, idx) => {
+            if (s.lat && s.lng) {
+                waypoints.push({ location: new google.maps.LatLng(s.lat, s.lng), stopover: true });
+            } else if (s.address) {
+                waypoints.push({ location: s.address, stopover: true });
+            }
+            pointLabels.push("Stop " + (idx + 1));
+        });
+        pointLabels.push("Drop");
+
+        if (isRound) {
+            // Round trip: A → [stops] → B → [C] → [D] → A
+            waypoints.push({ location: { lat: B_lat, lng: B_lng }, stopover: true });
+
+            if (returnLocationType === "custom") {
+                if (C_lat && C_lng && !isSameLocation(B_lat, B_lng, C_lat, C_lng)) {
+                    waypoints.push({ location: { lat: C_lat, lng: C_lng }, stopover: true });
+                    pointLabels.push("Return Pickup");
+                }
+                if (D_lat && D_lng && !isSameLocation(A_lat, A_lng, D_lat, D_lng)) {
+                    waypoints.push({ location: { lat: D_lat, lng: D_lng }, stopover: true });
+                    pointLabels.push("Return Drop");
+                }
+            }
+            pointLabels.push("Pickup");
+
+            const request = {
+                origin: { lat: A_lat, lng: A_lng },
+                destination: { lat: A_lat, lng: A_lng },
+                waypoints: waypoints,
+                optimizeWaypoints: false,
+                travelMode: google.maps.TravelMode.DRIVING
+            };
+
+            directionsService.route(request, function (result, status) {
+                if (currentSeq !== routeRequestSeq) return;
+
+                if (status !== "OK") {
+                    $("#distanceKm").text("Error");
+                    $("#travelTime").text("Error");
+                    $("#tripDetails").html('<div class="text-xs text-red-500 font-semibold py-1">Failed to calculate round trip route. Please try again.</div>');
+                    return;
+                }
+
+                directionsRenderer.setDirections(result);
+
+                const legs = result.routes[0].legs;
+                const forwardLegsCount = stops.length + 1;
+
+                let oneWayKm = 0;
+                let totalKm = 0;
+                let totalSeconds = 0;
+                let legsHtml = "";
+
+                legs.forEach((leg, i) => {
+                    const legKm = leg.distance.value / 1000;
+                    totalKm += legKm;
+                    totalSeconds += leg.duration.value;
+
+                    if (i < forwardLegsCount) {
+                        oneWayKm += legKm;
+                    }
+
+                    const fromLabel = pointLabels[i] || ("Point " + i);
+                    const toLabel = pointLabels[i + 1] || ("Point " + (i + 1));
+                    legsHtml += `
+                        <div class="flex justify-between text-xs py-0.5 text-gray-600">
+                            <span>${fromLabel} → ${toLabel}</span>
+                            <strong class="text-gray-800">${legKm.toFixed(2)} km</strong>
+                        </div>
+                    `;
+                });
+
+                const returnKm = Math.max(0, totalKm - oneWayKm);
+
+                $("#distanceKm").text(totalKm.toFixed(2));
+                $("#distance_value").val(totalKm.toFixed(2));
+                $("#travelTime").text("Approx. " + formatDurationText(totalSeconds));
+
+                $("#range_km").val(oneWayKm.toFixed(2));
+                $("#billable_km").val(totalKm.toFixed(2));
+
+                let tripDetailsHtml = `
+                    <div class="font-semibold text-xs text-gray-800 mb-1.5 flex items-center justify-between">
+                        <span>Trip Distance Details</span>
+                        ${stops.length > 0 ? `<span class="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">${stops.length} stop(s)</span>` : ''}
+                    </div>
+                    <div class="bg-white border rounded-lg p-2 mb-1.5 shadow-2xs space-y-0.5">${legsHtml}</div>
+                    <div class="flex justify-between text-xs">
+                        <span>Pickup → Drop ${stops.length > 0 ? '(via stops)' : ''}</span>
+                        <strong>${oneWayKm.toFixed(2)} km</strong>
+                    </div>
+                    <div class="flex justify-between text-xs">
+                        <span>Return Journey</span>
+                        <strong>${returnKm.toFixed(2)} km</strong>
+                    </div>
+                    <hr class="my-1.5 border-gray-200">
+                    <div class="flex justify-between font-semibold text-xs text-gray-900">
+                        <span>Total Distance</span>
+                        <span>${oneWayKm.toFixed(2)} + ${returnKm.toFixed(2)} = ${totalKm.toFixed(2)} km</span>
+                    </div>
+                `;
+
+                $("#tripDetails").removeClass("hidden").html(tripDetailsHtml);
+
+                if (window.CAR_DATA) {
+                    renderFareBreakdown(window.CAR_DATA);
+                }
+            });
+            return;
+        }
+
+        // One-way trip: Forward A → [stops] → B on map, plus direct car return B → A
+        const forwardRequest = {
             origin: { lat: A_lat, lng: A_lng },
             destination: { lat: B_lat, lng: B_lng },
             waypoints: waypoints,
@@ -607,7 +879,8 @@ $(document).ready(function () {
             travelMode: google.maps.TravelMode.DRIVING
         };
 
-        directionsService.route(request, function (result, status) {
+        directionsService.route(forwardRequest, function (result, status) {
+            if (currentSeq !== routeRequestSeq) return;
 
             if (status !== "OK") {
                 $("#distanceKm").text("Error");
@@ -618,9 +891,6 @@ $(document).ready(function () {
 
             directionsRenderer.setDirections(result);
 
-            const tripType = $("#trip_type").val();
-            const isRound = (tripType === "round");
-            
             let oneWayKm = 0;
             let totalSeconds = 0;
             let legsHtml = '';
@@ -630,8 +900,8 @@ $(document).ready(function () {
                 oneWayKm += legKm;
                 totalSeconds += leg.duration.value;
 
-                let fromLabel = i === 0 ? "Pickup" : ("Stop " + i);
-                let toLabel = i === result.routes[0].legs.length - 1 ? "Drop" : ("Stop " + (i + 1));
+                const fromLabel = pointLabels[i] || (i === 0 ? "Pickup" : ("Stop " + i));
+                const toLabel = pointLabels[i + 1] || "Drop";
                 legsHtml += `
                     <div class="flex justify-between text-xs py-0.5 text-gray-600">
                         <span>${fromLabel} → ${toLabel}</span>
@@ -640,161 +910,69 @@ $(document).ready(function () {
                 `;
             });
 
-            const totalKm = oneWayKm * 2; // Always double for the car return leg
-            const totalDurationSeconds = totalSeconds * 2;
+            const finalizeOneWay = (returnKm) => {
+                if (currentSeq !== routeRequestSeq) return;
 
-            // UI
-            $("#distanceKm").text(totalKm.toFixed(2));
-            $("#distance_value").val(totalKm.toFixed(2));
+                const totalKm = oneWayKm + returnKm;
 
-            // ✅ Update Travel Time (Duration)
-            const hours = Math.floor(totalSeconds / 3600);
-            const minutes = Math.floor((totalSeconds % 3600) / 60);
-            
-            let durationStr = "";
-            if (hours > 0) durationStr += `${hours} hr `;
-            durationStr += `${minutes} mins`;
-            
-            $("#travelTime").text("Approx. " + durationStr);
+                $("#distanceKm").text(totalKm.toFixed(2));
+                $("#distance_value").val(totalKm.toFixed(2));
+                $("#travelTime").text("Approx. " + formatDurationText(totalSeconds));
 
-            $("#range_km").val(oneWayKm.toFixed(2));      // Pickup → Drop (via stops)
-            $("#billable_km").val(totalKm.toFixed(2));   // Full distance
+                $("#range_km").val(oneWayKm.toFixed(2));      // Pickup → Drop (via stops)
+                $("#billable_km").val(totalKm.toFixed(2));   // Forward + direct return
 
-            let tripDetailsHtml = `
-                <div class="font-semibold text-xs text-gray-800 mb-1.5 flex items-center justify-between">
-                    <span>Trip Distance Details</span>
-                    ${stops.length > 0 ? `<span class="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">${stops.length} stop(s)</span>` : ''}
-                </div>
-            `;
-            if (stops.length > 0) {
-                tripDetailsHtml += `<div class="bg-white border rounded-lg p-2 mb-1.5 shadow-2xs space-y-0.5">${legsHtml}</div>`;
-            }
-            tripDetailsHtml += `
-                <div class="flex justify-between text-xs">
-                    <span>Pickup → Drop ${stops.length > 0 ? '(via stops)' : ''}</span>
-                    <strong>${oneWayKm.toFixed(2)} km</strong>
-                </div>
-                <div class="flex justify-between text-xs">
-                    <span>Return → Pickup ${!isRound ? '(Car Return)' : ''}</span>
-                    <strong>${oneWayKm.toFixed(2)} km</strong>
-                </div>
-                <hr class="my-1.5 border-gray-200">
-                <div class="flex justify-between font-semibold text-xs text-gray-900">
-                    <span>Total Distance</span>
-                    <span>${oneWayKm.toFixed(2)} * 2 = ${totalKm.toFixed(2)} km</span>
-                </div>
-            `;
-
-            $("#tripDetails").removeClass("hidden").html(tripDetailsHtml);
-
-            if (window.CAR_DATA) {
-                renderFareBreakdown(window.CAR_DATA);
-            }
-        });
-    }
-
-    /* =====================================================
-       DRAW FULL ROUND TRIP (A → STOPS → B → C → D → A)
-    ===================================================== */
-    function drawFullRoundTrip() {
-
-        const A_lat = parseFloat($("#pickup_lat").val());
-        const A_lng = parseFloat($("#pickup_lng").val());
-        const B_lat = parseFloat($("#drop_lat").val());
-        const B_lng = parseFloat($("#drop_lng").val());
-        const C_lat = parseFloat($("#return_pickup_lat").val());
-        const C_lng = parseFloat($("#return_pickup_lng").val());
-        const D_lat = parseFloat($("#return_drop_lat").val());
-        const D_lng = parseFloat($("#return_drop_lng").val());
-
-        if (!A_lat || !B_lat || !C_lat || !D_lat) return;
-
-        const stops = getActiveFrontendStops();
-        let waypoints = [];
-        stops.forEach(s => {
-            if (s.lat && s.lng) {
-                waypoints.push({ location: new google.maps.LatLng(s.lat, s.lng), stopover: true });
-            } else if (s.address) {
-                waypoints.push({ location: s.address, stopover: true });
-            }
-        });
-        waypoints.push({ location: { lat: B_lat, lng: B_lng }, stopover: true });
-        waypoints.push({ location: { lat: C_lat, lng: C_lng }, stopover: true });
-        waypoints.push({ location: { lat: D_lat, lng: D_lng }, stopover: true });
-
-        // Show loading state
-        $("#distanceKm").html('<i class="fa-solid fa-spinner fa-spin text-xs mr-1"></i> Calculating...');
-        $("#travelTime").html('<i class="fa-solid fa-spinner fa-spin text-xs mr-1"></i> Calculating...');
-        $("#tripDetails").removeClass("hidden").html('<div class="text-xs text-gray-500 py-1"><i class="fas fa-spinner fa-spin mr-1"></i> Fetching optimal round trip route...</div>');
-
-        directionsService.route({
-            origin: { lat: A_lat, lng: A_lng },
-            destination: { lat: A_lat, lng: A_lng },
-            waypoints: waypoints,
-            travelMode: google.maps.TravelMode.DRIVING
-        }, function (result, status) {
-
-            if (status !== "OK") {
-                $("#distanceKm").text("Error");
-                $("#travelTime").text("Error");
-                $("#tripDetails").html('<div class="text-xs text-red-500 font-semibold py-1">Failed to calculate round trip route. Please try again.</div>');
-                return;
-            }
-
-            directionsRenderer.setDirections(result);
-
-            let totalKm = 0;
-            let totalSeconds = 0;
-            let html = `<div class="font-semibold text-xs mb-1">Trip Distance Details</div>`;
-
-            result.routes[0].legs.forEach((leg, i) => {
-                const km = leg.distance.value / 1000;
-                totalKm += km;
-                totalSeconds += leg.duration.value;
-
-                html += `
-                    <div class="flex justify-between text-xs py-0.5 text-gray-600">
-                      <span>Leg ${i + 1}</span>
-                      <strong>${km.toFixed(2)} km</strong>
+                let tripDetailsHtml = `
+                    <div class="font-semibold text-xs text-gray-800 mb-1.5 flex items-center justify-between">
+                        <span>Trip Distance Details</span>
+                        ${stops.length > 0 ? `<span class="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">${stops.length} stop(s)</span>` : ''}
                     </div>
                 `;
+                if (stops.length > 0) {
+                    tripDetailsHtml += `<div class="bg-white border rounded-lg p-2 mb-1.5 shadow-2xs space-y-0.5">${legsHtml}</div>`;
+                }
+                tripDetailsHtml += `
+                    <div class="flex justify-between text-xs">
+                        <span>Pickup → Drop ${stops.length > 0 ? '(via stops)' : ''}</span>
+                        <strong>${oneWayKm.toFixed(2)} km</strong>
+                    </div>
+                    <div class="flex justify-between text-xs">
+                        <span>Return → Pickup (Car Return)</span>
+                        <strong>${returnKm.toFixed(2)} km</strong>
+                    </div>
+                    <hr class="my-1.5 border-gray-200">
+                    <div class="flex justify-between font-semibold text-xs text-gray-900">
+                        <span>Total Distance</span>
+                        <span>${oneWayKm.toFixed(2)} + ${returnKm.toFixed(2)} = ${totalKm.toFixed(2)} km</span>
+                    </div>
+                `;
+
+                $("#tripDetails").removeClass("hidden").html(tripDetailsHtml);
+
+                if (window.CAR_DATA) {
+                    renderFareBreakdown(window.CAR_DATA);
+                }
+            };
+
+            // Direct return leg from last address (Drop B) straight to first address (Pickup A)
+            directionsService.route({
+                origin: { lat: B_lat, lng: B_lng },
+                destination: { lat: A_lat, lng: A_lng },
+                travelMode: google.maps.TravelMode.DRIVING
+            }, function (retResult, retStatus) {
+                if (currentSeq !== routeRequestSeq) return;
+                let returnKm = oneWayKm;
+                if (retStatus === "OK" && retResult.routes && retResult.routes[0] && retResult.routes[0].legs && retResult.routes[0].legs[0]) {
+                    returnKm = retResult.routes[0].legs[0].distance.value / 1000;
+                }
+                finalizeOneWay(returnKm);
             });
-
-            html += `
-              <hr class="my-1.5 border-gray-200">
-              <div class="flex justify-between font-semibold text-xs text-gray-900">
-                <span>Total Distance</span>
-                <span>${totalKm.toFixed(2)} km</span>
-              </div>
-            `;
-
-            // Forward legs count (stops + drop)
-            const forwardLegsCount = stops.length + 1;
-            let pickupDropKm = 0;
-            for (let i = 0; i < Math.min(forwardLegsCount, result.routes[0].legs.length); i++) {
-                pickupDropKm += result.routes[0].legs[i].distance.value / 1000;
-            }
-
-            $("#distanceKm").text(totalKm.toFixed(2));
-            $("#distance_value").val(totalKm.toFixed(2));
-
-            // Travel Time
-            const hours = Math.floor(totalSeconds / 3600);
-            const minutes = Math.floor((totalSeconds % 3600) / 60);
-            let durationStr = "";
-            if (hours > 0) durationStr += `${hours} hr `;
-            durationStr += `${minutes} mins`;
-            $("#travelTime").text("Approx. " + durationStr);
-
-            $("#range_km").val(pickupDropKm.toFixed(2));
-            $("#billable_km").val(totalKm.toFixed(2));
-
-            $("#tripDetails").removeClass("hidden").html(html);
-
-            if (window.CAR_DATA) {
-                renderFareBreakdown(window.CAR_DATA);
-            }
         });
+        }
+    }
+
+    function drawFullRoundTrip() {
+        drawRoute();
     }
 
 
@@ -812,15 +990,20 @@ $(document).ready(function () {
         pickupAutocomplete.addListener("place_changed", function () {
             const p = pickupAutocomplete.getPlace();
             if (p && p.geometry) {
-                $("#pickup_lat").val(p.geometry.location.lat());
-                $("#pickup_lng").val(p.geometry.location.lng());
+                const lat = p.geometry.location.lat();
+                const lng = p.geometry.location.lng();
+                $("#pickup_lat").val(lat);
+                $("#pickup_lng").val(lng);
                 map.setCenter(p.geometry.location);
+                applyFrontendPickupBias(lat, lng);
                 drawRoute();
             } else {
-                geocodeAddress($("#pickup").val(), function(lat, lng) {
+                geocodeAddress($("#pickup").val(), function(lat, lng, resolvedAddr) {
                     $("#pickup_lat").val(lat);
                     $("#pickup_lng").val(lng);
+                    if (resolvedAddr) $("#pickup").val(resolvedAddr);
                     map.setCenter({lat, lng});
+                    applyFrontendPickupBias(lat, lng);
                     drawRoute();
                 });
             }
@@ -837,89 +1020,76 @@ $(document).ready(function () {
                 $("#drop_lng").val(p.geometry.location.lng());
                 drawRoute();
             } else {
-                geocodeAddress($("#drop").val(), function(lat, lng) {
+                geocodeAddress($("#drop").val(), function(lat, lng, resolvedAddr) {
                     $("#drop_lat").val(lat);
                     $("#drop_lng").val(lng);
+                    if (resolvedAddr) $("#drop").val(resolvedAddr);
                     drawRoute();
                 });
             }
         });
 
-        const returnPickupAuto = new google.maps.places.Autocomplete(
+        returnPickupAuto = new google.maps.places.Autocomplete(
             document.getElementById("return_pickup"),
             { componentRestrictions: { country: "in" } }
         );
         returnPickupAuto.addListener("place_changed", function () {
             const p = returnPickupAuto.getPlace();
-            if (p && p.geometry) {
+            const handleReturnPickup = (rLat, rLng, resolvedAddr) => {
                 const dLat = parseFloat($("#drop_lat").val());
                 const dLng = parseFloat($("#drop_lng").val());
-                const rLat = p.geometry.location.lat();
-                const rLng = p.geometry.location.lng();
 
-                if (getDistanceKm(dLat, dLng, rLat, rLng) > 5) {
+                if (dLat && dLng && getDistanceKm(dLat, dLng, rLat, rLng) > 5) {
                     $.toastr.error("Return pickup must be within 5 km from drop");
                     $("#return_pickup").val("");
+                    $("#return_pickup_lat").val("");
+                    $("#return_pickup_lng").val("");
+                    drawRoute();
                     return;
                 }
 
                 $("#return_pickup_lat").val(rLat);
                 $("#return_pickup_lng").val(rLng);
+                if (resolvedAddr) $("#return_pickup").val(resolvedAddr);
+                drawRoute();
+            };
+
+            if (p && p.geometry) {
+                handleReturnPickup(p.geometry.location.lat(), p.geometry.location.lng());
             } else {
-                geocodeAddress($("#return_pickup").val(), function(rLat, rLng) {
-                    const dLat = parseFloat($("#drop_lat").val());
-                    const dLng = parseFloat($("#drop_lng").val());
-
-                    if (getDistanceKm(dLat, dLng, rLat, rLng) > 5) {
-                        $.toastr.error("Return pickup must be within 5 km from drop");
-                        $("#return_pickup").val("");
-                        return;
-                    }
-
-                    $("#return_pickup_lat").val(rLat);
-                    $("#return_pickup_lng").val(rLng);
-                });
+                geocodeAddress($("#return_pickup").val(), handleReturnPickup);
             }
         });
 
-        const returnDropAuto = new google.maps.places.Autocomplete(
+        returnDropAuto = new google.maps.places.Autocomplete(
             document.getElementById("return_drop"),
             { componentRestrictions: { country: "in" } }
         );
         returnDropAuto.addListener("place_changed", function () {
             const p = returnDropAuto.getPlace();
-            if (p && p.geometry) {
+            const handleReturnDrop = (rLat, rLng, resolvedAddr) => {
                 const A_lat = parseFloat($("#pickup_lat").val());
                 const A_lng = parseFloat($("#pickup_lng").val());
-                const rLat = p.geometry.location.lat();
-                const rLng = p.geometry.location.lng();
 
-                if (getDistanceKm(A_lat, A_lng, rLat, rLng) > 10) {
+                if (A_lat && A_lng && getDistanceKm(A_lat, A_lng, rLat, rLng) > 10) {
                     $.toastr.error("Return drop must be within 10 km from pickup");
                     $("#return_drop").val("");
+                    $("#return_drop_lat").val("");
+                    $("#return_drop_lng").val("");
+                    drawRoute();
                     return;
                 }
 
                 $("#return_drop_lat").val(rLat);
                 $("#return_drop_lng").val(rLng);
+                if (resolvedAddr) $("#return_drop").val(resolvedAddr);
+                drawRoute();
+            };
 
-                drawFullRoundTrip();
+            if (p && p.geometry) {
+                handleReturnDrop(p.geometry.location.lat(), p.geometry.location.lng());
             } else {
-                geocodeAddress($("#return_drop").val(), function(rLat, rLng) {
-                    const A_lat = parseFloat($("#pickup_lat").val());
-                    const A_lng = parseFloat($("#pickup_lng").val());
-
-                    if (getDistanceKm(A_lat, A_lng, rLat, rLng) > 10) {
-                        $.toastr.error("Return drop must be within 10 km from pickup");
-                        $("#return_drop").val("");
-                        return;
-                    }
-
-                    $("#return_drop_lat").val(rLat);
-                    $("#return_drop_lng").val(rLng);
-
-                    drawFullRoundTrip();
-                });
+                geocodeAddress($("#return_drop").val(), handleReturnDrop);
             }
         });
 
@@ -928,10 +1098,12 @@ $(document).ready(function () {
             const val = $(this).val();
             setTimeout(function() {
                 if (val && !$("#pickup_lat").val()) {
-                    geocodeAddress(val, function(lat, lng) {
+                    geocodeAddress(val, function(lat, lng, resolvedAddr) {
                         $("#pickup_lat").val(lat);
                         $("#pickup_lng").val(lng);
+                        if (resolvedAddr) $("#pickup").val(resolvedAddr);
                         if (map) map.setCenter({lat, lng});
+                        applyFrontendPickupBias(lat, lng);
                         drawRoute();
                     });
                 }
@@ -942,26 +1114,91 @@ $(document).ready(function () {
             const val = $(this).val();
             setTimeout(function() {
                 if (val && !$("#drop_lat").val()) {
-                    geocodeAddress(val, function(lat, lng) {
+                    geocodeAddress(val, function(lat, lng, resolvedAddr) {
                         $("#drop_lat").val(lat);
                         $("#drop_lng").val(lng);
+                        if (resolvedAddr) $("#drop").val(resolvedAddr);
                         drawRoute();
                     });
                 }
             }, 300);
         });
 
-        // Clear coordinates on empty inputs
-        $("#pickup").on("input", function() {
-            if (!$(this).val()) {
+        $("#return_pickup").on("change blur", function() {
+            const val = $(this).val();
+            setTimeout(function() {
+                if (val && !$("#return_pickup_lat").val()) {
+                    geocodeAddress(val, function(rLat, rLng, resolvedAddr) {
+                        const dLat = parseFloat($("#drop_lat").val());
+                        const dLng = parseFloat($("#drop_lng").val());
+                        if (dLat && dLng && getDistanceKm(dLat, dLng, rLat, rLng) > 5) {
+                            $.toastr.error("Return pickup must be within 5 km from drop");
+                            $("#return_pickup").val("");
+                            return;
+                        }
+                        $("#return_pickup_lat").val(rLat);
+                        $("#return_pickup_lng").val(rLng);
+                        if (resolvedAddr) $("#return_pickup").val(resolvedAddr);
+                        drawRoute();
+                    });
+                }
+            }, 300);
+        });
+
+        $("#return_drop").on("change blur", function() {
+            const val = $(this).val();
+            setTimeout(function() {
+                if (val && !$("#return_drop_lat").val()) {
+                    geocodeAddress(val, function(rLat, rLng, resolvedAddr) {
+                        const A_lat = parseFloat($("#pickup_lat").val());
+                        const A_lng = parseFloat($("#pickup_lng").val());
+                        if (A_lat && A_lng && getDistanceKm(A_lat, A_lng, rLat, rLng) > 10) {
+                            $.toastr.error("Return drop must be within 10 km from pickup");
+                            $("#return_drop").val("");
+                            return;
+                        }
+                        $("#return_drop_lat").val(rLat);
+                        $("#return_drop_lng").val(rLng);
+                        if (resolvedAddr) $("#return_drop").val(resolvedAddr);
+                        drawRoute();
+                    });
+                }
+            }, 300);
+        });
+
+        // Clear stale coordinates when user edits inputs
+        $("#pickup").on("input", function(e) {
+            if ((e && e.originalEvent && e.originalEvent.isTrusted) || !$(this).val()) {
                 $("#pickup_lat").val("");
                 $("#pickup_lng").val("");
             }
         });
-        $("#drop").on("input", function() {
-            if (!$(this).val()) {
+        $("#drop").on("input", function(e) {
+            if ((e && e.originalEvent && e.originalEvent.isTrusted) || !$(this).val()) {
                 $("#drop_lat").val("");
                 $("#drop_lng").val("");
+            }
+        });
+        $("#return_pickup").on("input", function(e) {
+            if (e && e.originalEvent && e.originalEvent.isTrusted) {
+                $("#return_pickup_lat").val("");
+                $("#return_pickup_lng").val("");
+            }
+            if (!$(this).val()) {
+                $("#return_pickup_lat").val("");
+                $("#return_pickup_lng").val("");
+                drawRoute();
+            }
+        });
+        $("#return_drop").on("input", function(e) {
+            if (e && e.originalEvent && e.originalEvent.isTrusted) {
+                $("#return_drop_lat").val("");
+                $("#return_drop_lng").val("");
+            }
+            if (!$(this).val()) {
+                $("#return_drop_lat").val("");
+                $("#return_drop_lng").val("");
+                drawRoute();
             }
         });
     }
@@ -1001,6 +1238,7 @@ if (typeof executeWhenGoogleMapsReady === 'function') {
 
             $("#pickup_lat").val(lat);
             $("#pickup_lng").val(lng);
+            applyFrontendPickupBias(lat, lng);
 
             const geocoder = new google.maps.Geocoder();
             geocoder.geocode({ location: { lat, lng } }, function (results, status) {
@@ -2148,6 +2386,9 @@ if (typeof executeWhenGoogleMapsReady === 'function') {
         // Collect all active multi-location stops
         const stops = (typeof getActiveFrontendStops === "function") ? getActiveFrontendStops() : [];
 
+        // Strip internal DOM references before sending payload
+        const cleanStops = stops.map(s => ({ address: s.address, lat: s.lat, lng: s.lng }));
+
         const payload = {
             car_id: window.CAR_DATA.id,
             trip_type: tripType,
@@ -2160,7 +2401,7 @@ if (typeof executeWhenGoogleMapsReady === 'function') {
             pickup_lng: $("#pickup_lng").val(),
 
             // Multi-location intermediate stops
-            stops: stops.length > 0 ? stops : null,
+            stops: cleanStops.length > 0 ? cleanStops : null,
 
             // Drop details
             drop_address: drop,
@@ -2177,7 +2418,7 @@ if (typeof executeWhenGoogleMapsReady === 'function') {
 
             // Distance
             distance_km: oneWayKm,
-            return_km: tripType === "round_trip" ? parseFloat($("#distance_value").val() || 0) - oneWayKm : 0,
+            return_km: Math.max(0, parseFloat((parseFloat($("#distance_value").val() || 0) - oneWayKm).toFixed(2))),
 
             // Schedule
             pickup_date: $("#pickupDate").val(),
@@ -2259,51 +2500,51 @@ if (typeof executeWhenGoogleMapsReady === 'function') {
         }
 
         // Pre-fill intermediate stops from URL if present
+        const deferStopGeocode = Boolean(urlPickup && urlDrop);
         if (urlStops) {
             try {
                 const parsedStops = JSON.parse(urlStops);
                 if (Array.isArray(parsedStops)) {
                     parsedStops.forEach(s => {
                         if (typeof s === 'string' && s.trim()) {
-                            addStopRow(s.trim());
+                            addStopRow(s.trim(), 0, 0, deferStopGeocode);
                         } else if (s && s.address) {
-                            addStopRow(s.address, s.lat || 0, s.lng || 0);
+                            addStopRow(s.address, s.lat || 0, s.lng || 0, deferStopGeocode);
                         }
                     });
                 }
             } catch (e) {
                 urlStops.split('||').forEach(s => {
-                    if (s.trim()) addStopRow(s.trim());
+                    if (s.trim()) addStopRow(s.trim(), 0, 0, deferStopGeocode);
                 });
             }
         }
 
         // 🚀 Auto-trigger routing if both locations are present
         if (urlPickup && urlDrop) {
-            setTimeout(() => {
+            const runPrefillRoute = () => {
                 if (typeof google === 'undefined' || !google.maps || !google.maps.Geocoder) return;
-                
-                const geocoder = new google.maps.Geocoder();
-                geocoder.geocode({ address: urlPickup }, (results, status) => {
-                    if (status === "OK") {
-                        const pLoc = results[0].geometry.location;
-                        $("#pickup_lat").val(pLoc.lat());
-                        $("#pickup_lng").val(pLoc.lng());
-                        
-                        geocoder.geocode({ address: urlDrop }, (results2, status2) => {
-                            if (status2 === "OK") {
-                                const dLoc = results2[0].geometry.location;
-                                $("#drop_lat").val(dLoc.lat());
-                                $("#drop_lng").val(dLoc.lng());
-                                
-                                // Center map and draw
-                                if (map) map.setCenter(pLoc);
-                                drawRoute();
-                            }
-                        });
-                    }
+
+                geocodeAddress(urlPickup, (pLat, pLng) => {
+                    $("#pickup_lat").val(pLat);
+                    $("#pickup_lng").val(pLng);
+                    applyFrontendPickupBias(pLat, pLng);
+
+                    geocodeAddress(urlDrop, (dLat, dLng) => {
+                        $("#drop_lat").val(dLat);
+                        $("#drop_lng").val(dLng);
+
+                        if (map) map.setCenter({ lat: pLat, lng: pLng });
+                        drawRoute();
+                    });
                 });
-            }, 1500);
+            };
+
+            if (typeof executeWhenGoogleMapsReady === 'function') {
+                executeWhenGoogleMapsReady(() => setTimeout(runPrefillRoute, 300));
+            } else {
+                setTimeout(runPrefillRoute, 1500);
+            }
         }
     })();
 });

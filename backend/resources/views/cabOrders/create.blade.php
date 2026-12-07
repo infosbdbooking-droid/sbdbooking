@@ -267,7 +267,7 @@
                                     </div>
                                     <div class="relative">
                                         <input type="text" 
-                                               :id="'stop_address_' + index" 
+                                               :id="'stop_address_' + stop.id" 
                                                x-model="stop.address" 
                                                placeholder="Enter intermediate stop or via destination..." 
                                                class="w-full pl-9 pr-4 py-2 border border-amber-200 rounded-lg focus:ring-2 focus:ring-amber-500 text-sm bg-white">
@@ -375,8 +375,7 @@
                         <div class="flex justify-between items-center font-bold text-gray-900 pt-1">
                             <span>Total Distance</span>
                             <span>
-                                <span x-show="tripType === 'one_way'" x-text="oneWayKm + ' * 2 = ' + parseFloat(totalKm).toFixed(2) + ' km'"></span>
-                                <span x-show="tripType === 'round_trip'" x-text="oneWayKm + ' + ' + returnKm + ' = ' + parseFloat(totalKm).toFixed(2) + ' km'"></span>
+                                <span x-text="oneWayKm + ' + ' + returnKm + ' = ' + parseFloat(totalKm).toFixed(2) + ' km'"></span>
                             </span>
                         </div>
                     </div>
@@ -891,13 +890,12 @@
             },
 
             updateKm() {
-                if (this.tripType === 'one_way') {
-                    this.totalKm = parseFloat(this.oneWayKm || 0) * 2;
-                    this.returnKm = parseFloat(this.oneWayKm || 0).toFixed(2);
+                const ow = parseFloat(this.oneWayKm || 0);
+                const rk = parseFloat(this.returnKm || 0);
+                if (ow <= 0) {
+                    this.totalKm = 0;
                 } else {
-                    this.totalKm = parseFloat(this.oneWayKm || 0);
-                    const rKm = parseFloat(this.returnKm || 0);
-                    this.totalKm += rKm > 0 ? rKm : parseFloat(this.oneWayKm || 0);
+                    this.totalKm = ow + (rk > 0 ? rk : ow);
                 }
                 this.calculateCharges();
             },
@@ -1139,17 +1137,116 @@
     // =====================================================
     // GOOGLE MAPS & AUTOCOMPLETE LOGIC
     // =====================================================
-    function geocodeAddress(address, callback) {
-        if (!address) return;
+    function haversineKm(lat1, lng1, lat2, lng2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+        return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function getBiasCenter() {
+        const pLat = parseFloat(document.querySelector('input[name="pickup_lat"]')?.value) || 0;
+        const pLng = parseFloat(document.querySelector('input[name="pickup_lng"]')?.value) || 0;
+        if (pLat && pLng) return { lat: pLat, lng: pLng };
+        const dLat = parseFloat(document.querySelector('input[name="drop_lat"]')?.value) || 0;
+        const dLng = parseFloat(document.querySelector('input[name="drop_lng"]')?.value) || 0;
+        if (dLat && dLng) return { lat: dLat, lng: dLng };
+        return null;
+    }
+
+    function getBiasBounds(ref) {
+        if (!ref || typeof google === 'undefined' || !google.maps) return null;
+        return new google.maps.LatLngBounds(
+            { lat: ref.lat - 0.45, lng: ref.lng - 0.45 },
+            { lat: ref.lat + 0.45, lng: ref.lng + 0.45 }
+        );
+    }
+
+    let pickupBiasBounds = null;
+    const stopAutocompleteInstances = [];
+
+    function applyPickupBiasBounds(lat, lng) {
+        if (!lat || !lng || typeof google === 'undefined' || !google.maps) return;
+        pickupBiasBounds = getBiasBounds({ lat: lat, lng: lng });
+        [dropAutocomplete, returnPickupAuto, returnDropAuto, ...stopAutocompleteInstances].forEach(ac => {
+            if (ac && typeof ac.setBounds === 'function') {
+                ac.setBounds(pickupBiasBounds);
+            }
+        });
+    }
+
+    function formatPlaceDisplay(place) {
+        if (!place) return '';
+        if (place.name && place.formatted_address) {
+            return place.formatted_address.toLowerCase().includes(place.name.toLowerCase())
+                ? place.formatted_address
+                : place.name + ', ' + place.formatted_address;
+        }
+        return place.formatted_address || place.name || '';
+    }
+
+    function geocodeAddress(address, callback, onFail) {
+        if (!address || !address.trim()) {
+            if (onFail) onFail();
+            return;
+        }
+        const ref = getBiasCenter();
+        const biasBounds = getBiasBounds(ref);
         const geocoder = new google.maps.Geocoder();
-        geocoder.geocode({ address: address, componentRestrictions: { country: "in" } }, function (results, status) {
+        const geoRequest = { address: address, componentRestrictions: { country: "in" } };
+        if (biasBounds) geoRequest.bounds = biasBounds;
+
+        const finishWithPlaceSearch = (fallbackGeo) => {
+            if (ref && map && google.maps.places && google.maps.places.PlacesService) {
+                const ps = new google.maps.places.PlacesService(map);
+                ps.findPlaceFromQuery({
+                    query: address,
+                    fields: ['geometry', 'formatted_address', 'name'],
+                    locationBias: new google.maps.Circle({ center: ref, radius: 50000 })
+                }, function(places, pStatus) {
+                    if (pStatus === google.maps.places.PlacesServiceStatus.OK && places && places[0] && places[0].geometry) {
+                        const pLat = places[0].geometry.location.lat();
+                        const pLng = places[0].geometry.location.lng();
+                        const pDist = haversineKm(ref.lat, ref.lng, pLat, pLng);
+                        const pAddr = formatPlaceDisplay(places[0]);
+                        const inIndia = !places[0].formatted_address || places[0].formatted_address.toLowerCase().includes('india');
+
+                        if (inIndia && (!fallbackGeo || pDist < fallbackGeo.dist) && pDist <= 200) {
+                            callback(pLat, pLng, pAddr);
+                            return;
+                        }
+                    }
+                    if (fallbackGeo) {
+                        callback(fallbackGeo.lat, fallbackGeo.lng, fallbackGeo.addr);
+                    } else if (onFail) {
+                        onFail();
+                    }
+                });
+                return;
+            }
+            if (fallbackGeo) {
+                callback(fallbackGeo.lat, fallbackGeo.lng, fallbackGeo.addr);
+            } else if (onFail) {
+                onFail();
+            }
+        };
+
+        geocoder.geocode(geoRequest, function (results, status) {
+            let geoResult = null;
             if (status === "OK" && results[0]) {
                 const lat = results[0].geometry.location.lat();
                 const lng = results[0].geometry.location.lng();
-                callback(lat, lng);
-            } else {
-                console.warn("Geocoding failed for: " + address + " Status: " + status);
+                const dist = ref ? haversineKm(ref.lat, ref.lng, lat, lng) : 0;
+                geoResult = { lat, lng, addr: results[0].formatted_address || address, dist };
+
+                if (!ref || dist <= 100) {
+                    callback(lat, lng, geoResult.addr);
+                    return;
+                }
             }
+            finishWithPlaceSearch(geoResult);
         });
     }
 
@@ -1185,16 +1282,22 @@
 
         pickupAutocomplete.addListener("place_changed", function() {
             const place = pickupAutocomplete.getPlace();
+            const pickupInput = document.getElementById("pickup_address");
             if (place && place.geometry) {
-                document.querySelector('input[name="pickup_lat"]').value = place.geometry.location.lat();
-                document.querySelector('input[name="pickup_lng"]').value = place.geometry.location.lng();
-                document.querySelector('input[name="pickup_address"]').dispatchEvent(new Event('input')); // Update Alpine model
+                const lat = place.geometry.location.lat();
+                const lng = place.geometry.location.lng();
+                document.querySelector('input[name="pickup_lat"]').value = lat;
+                document.querySelector('input[name="pickup_lng"]').value = lng;
+                pickupInput.dispatchEvent(new Event('input')); // Update Alpine model
+                applyPickupBiasBounds(lat, lng);
                 window.drawFullRoute();
             } else {
-                geocodeAddress(document.getElementById("pickup_address").value, function(lat, lng) {
+                geocodeAddress(pickupInput.value, function(lat, lng, resolvedAddr) {
                     document.querySelector('input[name="pickup_lat"]').value = lat;
                     document.querySelector('input[name="pickup_lng"]').value = lng;
-                    document.querySelector('input[name="pickup_address"]').dispatchEvent(new Event('input'));
+                    if (resolvedAddr) pickupInput.value = resolvedAddr;
+                    pickupInput.dispatchEvent(new Event('input'));
+                    applyPickupBiasBounds(lat, lng);
                     window.drawFullRoute();
                 });
             }
@@ -1202,16 +1305,18 @@
 
         dropAutocomplete.addListener("place_changed", function() {
             const place = dropAutocomplete.getPlace();
+            const dropInput = document.getElementById("drop_address");
             if (place && place.geometry) {
                 document.querySelector('input[name="drop_lat"]').value = place.geometry.location.lat();
                 document.querySelector('input[name="drop_lng"]').value = place.geometry.location.lng();
-                document.querySelector('input[name="drop_address"]').dispatchEvent(new Event('input'));
+                dropInput.dispatchEvent(new Event('input'));
                 window.drawFullRoute();
             } else {
-                geocodeAddress(document.getElementById("drop_address").value, function(lat, lng) {
+                geocodeAddress(dropInput.value, function(lat, lng, resolvedAddr) {
                     document.querySelector('input[name="drop_lat"]').value = lat;
                     document.querySelector('input[name="drop_lng"]').value = lng;
-                    document.querySelector('input[name="drop_address"]').dispatchEvent(new Event('input'));
+                    if (resolvedAddr) dropInput.value = resolvedAddr;
+                    dropInput.dispatchEvent(new Event('input'));
                     window.drawFullRoute();
                 });
             }
@@ -1219,16 +1324,18 @@
 
         returnPickupAuto.addListener("place_changed", function() {
             const place = returnPickupAuto.getPlace();
+            const rpInput = document.getElementById("return_pickup_address");
             if (place && place.geometry) {
                 document.querySelector('input[name="return_pickup_lat"]').value = place.geometry.location.lat();
                 document.querySelector('input[name="return_pickup_lng"]').value = place.geometry.location.lng();
-                document.querySelector('input[name="return_pickup_address"]').dispatchEvent(new Event('input'));
+                rpInput.dispatchEvent(new Event('input'));
                 window.drawFullRoute();
             } else {
-                geocodeAddress(document.getElementById("return_pickup_address").value, function(lat, lng) {
+                geocodeAddress(rpInput.value, function(lat, lng, resolvedAddr) {
                     document.querySelector('input[name="return_pickup_lat"]').value = lat;
                     document.querySelector('input[name="return_pickup_lng"]').value = lng;
-                    document.querySelector('input[name="return_pickup_address"]').dispatchEvent(new Event('input'));
+                    if (resolvedAddr) rpInput.value = resolvedAddr;
+                    rpInput.dispatchEvent(new Event('input'));
                     window.drawFullRoute();
                 });
             }
@@ -1236,30 +1343,50 @@
 
         returnDropAuto.addListener("place_changed", function() {
             const place = returnDropAuto.getPlace();
+            const rdInput = document.getElementById("return_drop_address");
             if (place && place.geometry) {
                 document.querySelector('input[name="return_drop_lat"]').value = place.geometry.location.lat();
                 document.querySelector('input[name="return_drop_lng"]').value = place.geometry.location.lng();
-                document.querySelector('input[name="return_drop_address"]').dispatchEvent(new Event('input'));
+                rdInput.dispatchEvent(new Event('input'));
                 window.drawFullRoute();
             } else {
-                geocodeAddress(document.getElementById("return_drop_address").value, function(lat, lng) {
+                geocodeAddress(rdInput.value, function(lat, lng, resolvedAddr) {
                     document.querySelector('input[name="return_drop_lat"]').value = lat;
                     document.querySelector('input[name="return_drop_lng"]').value = lng;
-                    document.querySelector('input[name="return_drop_address"]').dispatchEvent(new Event('input'));
+                    if (resolvedAddr) rdInput.value = resolvedAddr;
+                    rdInput.dispatchEvent(new Event('input'));
                     window.drawFullRoute();
                 });
             }
         });
 
+        // Clear stale coordinates when user manually edits pickup/drop
+        document.getElementById("pickup_address").addEventListener("input", function(e) {
+            if (e && e.isTrusted) {
+                document.querySelector('input[name="pickup_lat"]').value = 0;
+                document.querySelector('input[name="pickup_lng"]').value = 0;
+            }
+        });
+
+        document.getElementById("drop_address").addEventListener("input", function(e) {
+            if (e && e.isTrusted) {
+                document.querySelector('input[name="drop_lat"]').value = 0;
+                document.querySelector('input[name="drop_lng"]').value = 0;
+            }
+        });
+
         // Add blur / change handlers for direct inputs geocoding
         document.getElementById("pickup_address").addEventListener("blur", function() {
-            const val = this.value;
+            const el = this;
+            const val = el.value;
             setTimeout(function() {
                 if (val && !parseFloat(document.querySelector('input[name="pickup_lat"]').value)) {
-                    geocodeAddress(val, function(lat, lng) {
+                    geocodeAddress(val, function(lat, lng, resolvedAddr) {
                         document.querySelector('input[name="pickup_lat"]').value = lat;
                         document.querySelector('input[name="pickup_lng"]').value = lng;
-                        document.querySelector('input[name="pickup_address"]').dispatchEvent(new Event('input'));
+                        if (resolvedAddr) el.value = resolvedAddr;
+                        el.dispatchEvent(new Event('input'));
+                        applyPickupBiasBounds(lat, lng);
                         window.drawFullRoute();
                     });
                 }
@@ -1267,17 +1394,75 @@
         });
 
         document.getElementById("drop_address").addEventListener("blur", function() {
-            const val = this.value;
+            const el = this;
+            const val = el.value;
             setTimeout(function() {
                 if (val && !parseFloat(document.querySelector('input[name="drop_lat"]').value)) {
-                    geocodeAddress(val, function(lat, lng) {
+                    geocodeAddress(val, function(lat, lng, resolvedAddr) {
                         document.querySelector('input[name="drop_lat"]').value = lat;
                         document.querySelector('input[name="drop_lng"]').value = lng;
-                        document.querySelector('input[name="drop_address"]').dispatchEvent(new Event('input'));
+                        if (resolvedAddr) el.value = resolvedAddr;
+                        el.dispatchEvent(new Event('input'));
                         window.drawFullRoute();
                     });
                 }
             }, 300);
+        });
+
+        document.getElementById("return_pickup_address").addEventListener("blur", function() {
+            const el = this;
+            const val = el.value;
+            setTimeout(function() {
+                if (val && !parseFloat(document.querySelector('input[name="return_pickup_lat"]').value)) {
+                    geocodeAddress(val, function(lat, lng, resolvedAddr) {
+                        document.querySelector('input[name="return_pickup_lat"]').value = lat;
+                        document.querySelector('input[name="return_pickup_lng"]').value = lng;
+                        if (resolvedAddr) el.value = resolvedAddr;
+                        el.dispatchEvent(new Event('input'));
+                        window.drawFullRoute();
+                    });
+                }
+            }, 300);
+        });
+
+        document.getElementById("return_drop_address").addEventListener("blur", function() {
+            const el = this;
+            const val = el.value;
+            setTimeout(function() {
+                if (val && !parseFloat(document.querySelector('input[name="return_drop_lat"]').value)) {
+                    geocodeAddress(val, function(lat, lng, resolvedAddr) {
+                        document.querySelector('input[name="return_drop_lat"]').value = lat;
+                        document.querySelector('input[name="return_drop_lng"]').value = lng;
+                        if (resolvedAddr) el.value = resolvedAddr;
+                        el.dispatchEvent(new Event('input'));
+                        window.drawFullRoute();
+                    });
+                }
+            }, 300);
+        });
+
+        document.getElementById("return_pickup_address").addEventListener("input", function(e) {
+            if (e && e.isTrusted) {
+                document.querySelector('input[name="return_pickup_lat"]').value = 0;
+                document.querySelector('input[name="return_pickup_lng"]').value = 0;
+            }
+            if (!this.value.trim()) {
+                document.querySelector('input[name="return_pickup_lat"]').value = 0;
+                document.querySelector('input[name="return_pickup_lng"]').value = 0;
+                window.drawFullRoute();
+            }
+        });
+
+        document.getElementById("return_drop_address").addEventListener("input", function(e) {
+            if (e && e.isTrusted) {
+                document.querySelector('input[name="return_drop_lat"]').value = 0;
+                document.querySelector('input[name="return_drop_lng"]').value = 0;
+            }
+            if (!this.value.trim()) {
+                document.querySelector('input[name="return_drop_lat"]').value = 0;
+                document.querySelector('input[name="return_drop_lng"]').value = 0;
+                window.drawFullRoute();
+            }
         });
     }
 
@@ -1287,38 +1472,70 @@
         const appData = Alpine.$data(appEl);
         if (!appData || !appData.stops) return;
 
-        appData.stops.forEach((stop, index) => {
-            const inputEl = document.getElementById('stop_address_' + index);
+        appData.stops.forEach((stopItem) => {
+            const stopId = stopItem.id;
+            const inputEl = document.getElementById('stop_address_' + stopId);
             if (!inputEl) return;
             if (inputEl._autoAttached) return;
             inputEl._autoAttached = true;
 
-            const auto = new google.maps.places.Autocomplete(inputEl, { componentRestrictions: { country: "in" } });
+            const getLiveStop = () => appData.stops.find(s => s.id === stopId);
+
+            const acOptions = { componentRestrictions: { country: "in" } };
+            if (pickupBiasBounds) acOptions.bounds = pickupBiasBounds;
+
+            const auto = new google.maps.places.Autocomplete(inputEl, acOptions);
+            stopAutocompleteInstances.push(auto);
+
             auto.addListener("place_changed", function() {
                 const place = auto.getPlace();
+                const liveStop = getLiveStop();
+                if (!liveStop) return;
+
                 if (place && place.geometry) {
-                    stop.lat = place.geometry.location.lat();
-                    stop.lng = place.geometry.location.lng();
-                    stop.address = inputEl.value;
+                    liveStop.lat = place.geometry.location.lat();
+                    liveStop.lng = place.geometry.location.lng();
+                    liveStop.address = inputEl.value || formatPlaceDisplay(place);
+                    inputEl.value = liveStop.address;
+                    inputEl.dispatchEvent(new Event('input'));
                     window.drawFullRoute();
                 } else {
-                    geocodeAddress(inputEl.value, function(lat, lng) {
-                        stop.lat = lat;
-                        stop.lng = lng;
-                        stop.address = inputEl.value;
+                    geocodeAddress(inputEl.value, function(lat, lng, resolvedAddr) {
+                        const s = getLiveStop();
+                        if (!s) return;
+                        s.lat = lat;
+                        s.lng = lng;
+                        s.address = resolvedAddr || inputEl.value;
+                        inputEl.value = s.address;
+                        inputEl.dispatchEvent(new Event('input'));
                         window.drawFullRoute();
                     });
+                }
+            });
+
+            inputEl.addEventListener("input", function(e) {
+                const s = getLiveStop();
+                if (s && e && e.isTrusted) {
+                    s.lat = 0;
+                    s.lng = 0;
                 }
             });
 
             inputEl.addEventListener("blur", function() {
                 const val = this.value;
                 setTimeout(function() {
-                    if (val && !stop.lat) {
-                        geocodeAddress(val, function(lat, lng) {
-                            stop.lat = lat;
-                            stop.lng = lng;
-                            stop.address = val;
+                    const s = getLiveStop();
+                    if (s && val && (!s.lat || !s.lng)) {
+                        geocodeAddress(val, function(lat, lng, resolvedAddr) {
+                            const curr = getLiveStop();
+                            if (!curr) return;
+                            curr.lat = lat;
+                            curr.lng = lng;
+                            if (resolvedAddr) {
+                                curr.address = resolvedAddr;
+                                inputEl.value = resolvedAddr;
+                                inputEl.dispatchEvent(new Event('input'));
+                            }
                             window.drawFullRoute();
                         });
                     }
@@ -1328,6 +1545,13 @@
     }
     window.initAllStopAutocompletes = initAllStopAutocompletes;
 
+    function isSameCoord(lat1, lng1, lat2, lng2) {
+        if (!lat1 || !lat2) return false;
+        return Math.abs(lat1 - lat2) < 0.0001 && Math.abs(lng1 - lng2) < 0.0001;
+    }
+
+    let routeRequestSeq = 0;
+
     window.drawFullRoute = function(overrideTripType = null) {
         const A_lat = parseFloat(document.querySelector('input[name="pickup_lat"]').value) || 0;
         const A_lng = parseFloat(document.querySelector('input[name="pickup_lng"]').value) || 0;
@@ -1336,6 +1560,7 @@
 
         if (!A_lat || !B_lat) return;
 
+        const currentSeq = ++routeRequestSeq;
         window.dispatchEvent(new CustomEvent('route-loading'));
 
         const tripType = overrideTripType || document.querySelector('input[name="trip_type"]').value || 'one_way';
@@ -1350,14 +1575,46 @@
         const appData = appEl && window.Alpine ? Alpine.$data(appEl) : null;
         const activeStops = (appData && appData.stops) ? appData.stops.filter(s => s.address && s.address.trim()) : [];
 
+        // Pre-resolve any stops missing coordinates with pickup-biased geocoding before routing
+        const unresolvedStops = activeStops.filter(s => !s.lat || !s.lng);
+        if (unresolvedStops.length > 0) {
+            Promise.all(unresolvedStops.map(s => new Promise((resolve) => {
+                geocodeAddress(s.address, function(lat, lng, resolvedAddr) {
+                    s.lat = lat;
+                    s.lng = lng;
+                    if (resolvedAddr) {
+                        s.address = resolvedAddr;
+                        const el = document.getElementById('stop_address_' + s.id);
+                        if (el) {
+                            el.value = resolvedAddr;
+                            el.dispatchEvent(new Event('input'));
+                        }
+                    }
+                    resolve();
+                }, function() {
+                    resolve();
+                });
+            }))).then(() => {
+                if (currentSeq !== routeRequestSeq) return;
+                runRouteWithResolvedStops();
+            });
+            return;
+        }
+
+        runRouteWithResolvedStops();
+
+        function runRouteWithResolvedStops() {
         let waypoints = [];
-        activeStops.forEach(s => {
+        let pointLabels = ["Pickup"];
+        activeStops.forEach((s, idx) => {
             if (s.lat && s.lng) {
                 waypoints.push({ location: new google.maps.LatLng(s.lat, s.lng), stopover: true });
             } else if (s.address) {
                 waypoints.push({ location: s.address, stopover: true });
             }
+            pointLabels.push("Stop " + (idx + 1));
         });
+        pointLabels.push("Drop Destination");
 
         let request = {
             origin: { lat: A_lat, lng: A_lng },
@@ -1372,66 +1629,29 @@
             // Drop location becomes a waypoint
             request.waypoints.push({ location: { lat: B_lat, lng: B_lng }, stopover: true });
 
-            if (returnLocationType === 'custom' && C_lat && D_lat) {
-                request.waypoints.push({ location: { lat: C_lat, lng: C_lng }, stopover: true });
-                request.waypoints.push({ location: { lat: D_lat, lng: D_lng }, stopover: true });
+            if (returnLocationType === 'custom') {
+                if (C_lat && C_lng && !isSameCoord(B_lat, B_lng, C_lat, C_lng)) {
+                    request.waypoints.push({ location: { lat: C_lat, lng: C_lng }, stopover: true });
+                    pointLabels.push("Return Pickup");
+                }
+                if (D_lat && D_lng && !isSameCoord(A_lat, A_lng, D_lat, D_lng)) {
+                    request.waypoints.push({ location: { lat: D_lat, lng: D_lng }, stopover: true });
+                    pointLabels.push("Return Drop");
+                }
             }
+            pointLabels.push("Pickup");
         }
 
-        directionsService.route(request, function(result, status) {
-            if (status !== 'OK') {
-                window.dispatchEvent(new CustomEvent('route-error'));
-                return;
-            }
-            directionsRenderer.setDirections(result);
+        const formatTravelTime = (secs) => {
+            const hours = Math.floor(secs / 3600);
+            const minutes = Math.floor((secs % 3600) / 60);
+            let t = "";
+            if (hours > 0) t += `${hours} hr `;
+            t += `${minutes} mins`;
+            return t;
+        };
 
-            let totalKm = 0;
-            let totalSeconds = 0;
-            let legsData = [];
-            const numLegs = result.routes[0].legs.length;
-            
-            result.routes[0].legs.forEach((leg, idx) => {
-                const legKm = leg.distance.value / 1000;
-                totalKm += legKm;
-                totalSeconds += leg.duration.value;
-
-                let fromName = idx === 0 ? "Pickup" : ("Stop " + idx);
-                let toName = "";
-                if (idx < activeStops.length) {
-                    toName = "Stop " + (idx + 1);
-                } else if (idx === activeStops.length) {
-                    toName = "Drop Destination";
-                } else {
-                    toName = "Return Journey";
-                }
-
-                legsData.push({
-                    from: fromName,
-                    to: toName,
-                    km: legKm.toFixed(1)
-                });
-            });
-
-            // Format travel time
-            const hours = Math.floor(totalSeconds / 3600);
-            const minutes = Math.floor((totalSeconds % 3600) / 60);
-            let travelTime = "";
-            if (hours > 0) travelTime += `${hours} hr `;
-            travelTime += `${minutes} mins`;
-
-            // Calculate one-way KM (all legs up to the drop destination)
-            const forwardLegsCount = activeStops.length + 1;
-            let oneWayKm = 0;
-            if (tripType === 'one_way') {
-                oneWayKm = totalKm;
-            } else {
-                for (let i = 0; i < Math.min(forwardLegsCount, numLegs); i++) {
-                    oneWayKm += result.routes[0].legs[i].distance.value / 1000;
-                }
-            }
-            const returnKm = tripType === 'round_trip' ? (totalKm - oneWayKm) : 0;
-
-            // Dispatch event to Alpine
+        const dispatchMapData = (oneWayKm, returnKm, travelTime, legsData) => {
             window.dispatchEvent(new CustomEvent('update-map-data', {
                 detail: {
                     pickupAddress: document.querySelector('input[name="pickup_address"]').value,
@@ -1450,7 +1670,68 @@
                     }
                 }
             }));
+        };
+
+        directionsService.route(request, function(result, status) {
+            if (currentSeq !== routeRequestSeq) return;
+
+            if (status !== 'OK') {
+                window.dispatchEvent(new CustomEvent('route-error'));
+                return;
+            }
+            directionsRenderer.setDirections(result);
+
+            let totalKm = 0;
+            let totalSeconds = 0;
+            let legsData = [];
+            const numLegs = result.routes[0].legs.length;
+            const forwardLegsCount = activeStops.length + 1;
+            let oneWayKm = 0;
+
+            result.routes[0].legs.forEach((leg, idx) => {
+                const legKm = leg.distance.value / 1000;
+                totalKm += legKm;
+                totalSeconds += leg.duration.value;
+
+                if (tripType === 'one_way' || idx < forwardLegsCount) {
+                    oneWayKm += legKm;
+                }
+
+                legsData.push({
+                    from: pointLabels[idx] || ("Stop " + idx),
+                    to: pointLabels[idx + 1] || "Return Journey",
+                    km: legKm.toFixed(1)
+                });
+            });
+
+            const travelTime = formatTravelTime(totalSeconds);
+
+            if (tripType === 'round_trip') {
+                const returnKm = Math.max(0, totalKm - oneWayKm);
+                dispatchMapData(oneWayKm, returnKm, travelTime, legsData);
+                return;
+            }
+
+            // One-way: direct return leg from last address (Drop B) straight to first address (Pickup A)
+            directionsService.route({
+                origin: { lat: B_lat, lng: B_lng },
+                destination: { lat: A_lat, lng: A_lng },
+                travelMode: google.maps.TravelMode.DRIVING
+            }, function(retResult, retStatus) {
+                if (currentSeq !== routeRequestSeq) return;
+                let returnKm = oneWayKm;
+                if (retStatus === 'OK' && retResult.routes && retResult.routes[0] && retResult.routes[0].legs && retResult.routes[0].legs[0]) {
+                    returnKm = retResult.routes[0].legs[0].distance.value / 1000;
+                }
+                legsData.push({
+                    from: "Drop Destination",
+                    to: "Pickup (Car Return)",
+                    km: returnKm.toFixed(1)
+                });
+                dispatchMapData(oneWayKm, returnKm, travelTime, legsData);
+            });
         });
+        }
     }
 </script>
 <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBmaR3DSseRPUCCvGT0Ru8aK-Jrm39NlTE&libraries=places&callback=initMap" async defer></script>
