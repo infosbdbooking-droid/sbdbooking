@@ -1,8 +1,50 @@
 from app import app
-from flask import render_template, request, jsonify
+from flask import render_template, request, jsonify, Response
+from datetime import datetime, timezone, timedelta
 import requests
 import json
 from config import API_BASE_URL
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+_api_session = requests.Session()
+
+def _ist_today_str():
+    return datetime.now(IST_TZ).strftime('%Y-%m-%d')
+
+def _forward_headers():
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    auth_header = request.headers.get('Authorization')
+    if auth_header:
+        headers['Authorization'] = auth_header
+    elif request.args.get('token'):
+        headers['Authorization'] = f"Bearer {request.args.get('token')}"
+    return headers
+
+def _proxy_api(method, path, **kwargs):
+    try:
+        resp = _api_session.request(method, f"{API_BASE_URL}/{path.lstrip('/')}", headers=_forward_headers(), timeout=15, **kwargs)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {"status": 0, "message": "Invalid response from API"}
+        return jsonify(data), resp.status_code
+    except Exception as e:
+        print(f"PROXY ERROR [{method} {path}]:", e)
+        return jsonify({"status": 0, "message": "Unable to reach booking server. Please try again."}), 502
+
+def _safe_get_json(url, params=None, timeout=10):
+    try:
+        r = _api_session.get(url, params=params, timeout=timeout)
+        return r.json()
+    except Exception as e:
+        print(f"API GET ERROR [{url}]:", e)
+        return {}
+
+def _fetch_daily_routes():
+    payload = _safe_get_json(f"{API_BASE_URL}/daily-rides/routes", timeout=10)
+    if payload.get("status") == 1:
+        return payload.get("data", []), payload.get("meta", {})
+    return [], {}
 
 
 # ======================
@@ -12,24 +54,38 @@ from config import API_BASE_URL
 def index():
     cars = []
     sliders = []
-    try:
-        # Fetch Cars
-        response_cars = requests.get(f"{API_BASE_URL}/cars", timeout=10)
-        data_cars = response_cars.json()
-        cars = data_cars.get("data", []) if data_cars.get("status") == 1 else []
-        
-        # Fetch Sliders
-        response_sliders = requests.get(f"{API_BASE_URL}/sliders", timeout=10)
-        data_sliders = response_sliders.json()
-        # Slider API returns status, message, and data (which is a paginated object)
-        if data_sliders.get("status") == 1:
-            sliders_payload = data_sliders.get("data", {})
-            sliders = sliders_payload.get("data", [])
-            
-    except Exception as e:
-        print("HOME API ERROR:", e)
+    daily_routes = []
+    daily_meta = {}
+    today_trips = []
+    today_iso = _ist_today_str()
 
-    return render_template('index.html', cars=cars, sliders=sliders, api_base_url=API_BASE_URL)
+    # Fetch sequentially over keep-alive session so single-threaded local PHP artisan server never queues/times out
+    data_cars = _safe_get_json(f"{API_BASE_URL}/cars")
+    data_sliders = _safe_get_json(f"{API_BASE_URL}/sliders")
+    data_routes = _safe_get_json(f"{API_BASE_URL}/daily-rides/routes")
+    data_trips = _safe_get_json(f"{API_BASE_URL}/daily-rides/trips", {"journey_date": today_iso})
+
+    if data_cars.get("status") == 1:
+        cars = data_cars.get("data", [])
+    if data_sliders.get("status") == 1:
+        sliders = (data_sliders.get("data") or {}).get("data", [])
+    if data_routes.get("status") == 1:
+        daily_routes = data_routes.get("data", [])
+        daily_meta = data_routes.get("meta", {})
+    if data_trips.get("status") == 1:
+        today_trips = [t for t in data_trips.get("data", []) if (t.get("available_seats_count") or 0) > 0][:6]
+
+    return render_template(
+        'index.html',
+        cars=cars,
+        sliders=sliders,
+        daily_routes=daily_routes,
+        daily_meta=daily_meta,
+        today_trips=today_trips,
+        today_iso=today_iso,
+        active_nav='home',
+        api_base_url=API_BASE_URL
+    )
 
 
 
@@ -274,11 +330,215 @@ def filter_cars():
 
 
 # ======================
+# DAILY SHARED RIDES & INDIVIDUAL SEAT BOOKING PAGES
+# ======================
+@app.route('/daily-rides')
+def daily_rides_search():
+    daily_routes, daily_meta = _fetch_daily_routes()
+    today_iso = _ist_today_str()
+    journey_date = request.args.get('journey_date') or today_iso
+    route_id = request.args.get('route_id', '')
+    from_q = request.args.get('from', '').strip()
+    to_q = request.args.get('to', '').strip()
+    pax = request.args.get('passengers', '1')
+
+    has_query = bool(route_id or from_q or to_q or request.args.get('journey_date'))
+    return render_template(
+        'daily_rides/search.html',
+        daily_routes=daily_routes,
+        daily_meta=daily_meta,
+        today_iso=today_iso,
+        journey_date=journey_date,
+        selected_route_id=route_id,
+        from_q=from_q,
+        to_q=to_q,
+        passengers=pax,
+        active_nav='daily_rides',
+        title="Daily Shared Rides & Seat Booking | SBD Tour and Travels",
+        meta_description="Book individual passenger seats on daily fixed-route shared rides across villages, towns, and railway stations with SBD Tour and Travels.",
+        canonical_url=request.base_url,
+        robots_noindex=has_query,
+        api_base_url=API_BASE_URL
+    )
+
+
+@app.route('/daily-rides/<slug>')
+def daily_ride_seo_route(slug):
+    daily_routes, daily_meta = _fetch_daily_routes()
+    matched = next((r for r in daily_routes if r.get('slug') == slug), None)
+    if not matched:
+        return render_template('404.html', api_base_url=API_BASE_URL), 404
+
+    today_iso = _ist_today_str()
+    trips = []
+    try:
+        res = requests.get(
+            f"{API_BASE_URL}/daily-rides/trips",
+            params={"route_id": matched['id'], "journey_date": today_iso},
+            timeout=8
+        )
+        if res.json().get("status") == 1:
+            trips = res.json().get("data", [])
+    except Exception as e:
+        print("DAILY RIDE SEO TRIPS ERROR:", e)
+
+    title = f"{matched.get('from_location')} to {matched.get('to_location')} Daily Ride Seat Booking | SBD Booking"
+    meta_desc = (
+        f"Book individual seats on daily {matched.get('from_location')} to {matched.get('to_location')} "
+        f"shared rides starting from ₹{int(round(matched.get('min_fare') or matched.get('default_fare') or 0))}. Live seat availability and instant confirmation."
+    )
+    return render_template(
+        'daily_rides/route_seo.html',
+        route=matched,
+        daily_routes=daily_routes,
+        daily_meta=daily_meta,
+        trips=trips,
+        today_iso=today_iso,
+        active_nav='daily_rides',
+        title=title,
+        meta_description=meta_desc,
+        canonical_url=request.base_url,
+        api_base_url=API_BASE_URL
+    )
+
+
+@app.route('/daily-rides/trip/<int:trip_id>')
+def daily_ride_seat_selection(trip_id):
+    return render_template(
+        'daily_rides/seat_selection.html',
+        trip_id=trip_id,
+        active_nav='daily_rides',
+        hide_mobile_bottom_nav=True,
+        title="Select Seats & Passenger Checkout | SBD Booking",
+        robots_noindex=True,
+        api_base_url=API_BASE_URL
+    )
+
+
+@app.route('/daily-rides/booking/<booking_number>')
+def daily_ride_booking_confirmation(booking_number):
+    return render_template(
+        'daily_rides/confirmation.html',
+        booking_number=booking_number,
+        active_nav='daily_rides',
+        title=f"Ticket {booking_number} | SBD Booking",
+        robots_noindex=True,
+        api_base_url=API_BASE_URL
+    )
+
+
+@app.route('/sitemap.xml')
+def sitemap_xml():
+    daily_routes, _ = _fetch_daily_routes()
+    base = request.url_root.rstrip('/')
+    urls = [
+        f"{base}/",
+        f"{base}/daily-rides",
+        f"{base}/about",
+        f"{base}/blogs",
+        f"{base}/help",
+        f"{base}/contact",
+    ]
+    for r in daily_routes:
+        if r.get('slug'):
+            urls.append(f"{base}/daily-rides/{r['slug']}")
+
+    xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for u in urls:
+        xml.append(f"  <url><loc>{u}</loc><changefreq>daily</changefreq></url>")
+    xml.append('</urlset>')
+    return Response("\n".join(xml), mimetype='application/xml')
+
+
+# ======================
+# DAILY RIDES API PROXIES
+# ======================
+@app.route('/proxy/daily-rides/routes')
+def proxy_dr_routes():
+    return _proxy_api('GET', 'daily-rides/routes')
+
+@app.route('/proxy/daily-rides/dates')
+def proxy_dr_dates():
+    return _proxy_api('GET', 'daily-rides/dates', params=request.args.to_dict())
+
+@app.route('/proxy/daily-rides/trips')
+def proxy_dr_trips():
+    return _proxy_api('GET', 'daily-rides/trips', params=request.args.to_dict())
+
+@app.route('/proxy/daily-rides/trips/<int:trip_id>')
+def proxy_dr_trip_detail(trip_id):
+    return _proxy_api('GET', f'daily-rides/trips/{trip_id}')
+
+@app.route('/proxy/daily-rides/trips/<int:trip_id>/seat-availability')
+def proxy_dr_seat_availability(trip_id):
+    return _proxy_api('GET', f'daily-rides/trips/{trip_id}/seat-availability')
+
+@app.route('/proxy/daily-rides/calculate-fare', methods=['POST'])
+def proxy_dr_calculate_fare():
+    return _proxy_api('POST', 'daily-rides/calculate-fare', json=request.get_json() or {})
+
+@app.route('/proxy/daily-rides/holds', methods=['POST'])
+def proxy_dr_holds():
+    return _proxy_api('POST', 'daily-rides/holds', json=request.get_json() or {})
+
+@app.route('/proxy/daily-rides/holds/release', methods=['POST'])
+def proxy_dr_holds_release():
+    return _proxy_api('POST', 'daily-rides/holds/release', json=request.get_json() or {})
+
+@app.route('/proxy/daily-rides/bookings', methods=['POST'])
+def proxy_dr_create_booking():
+    return _proxy_api('POST', 'daily-rides/bookings', json=request.get_json() or {})
+
+@app.route('/proxy/daily-rides/bookings/<booking_number>/confirm-payment', methods=['POST'])
+def proxy_dr_confirm_payment(booking_number):
+    return _proxy_api('POST', f'daily-rides/bookings/{booking_number}/confirm-payment', json=request.get_json() or {})
+
+@app.route('/proxy/daily-rides/bookings/<booking_number>')
+def proxy_dr_booking_detail(booking_number):
+    return _proxy_api('GET', f'daily-rides/bookings/{booking_number}', params=request.args.to_dict())
+
+@app.route('/proxy/daily-rides/bookings/<booking_number>/cancellation-preview')
+def proxy_dr_cancellation_preview(booking_number):
+    return _proxy_api('GET', f'daily-rides/bookings/{booking_number}/cancellation-preview', params=request.args.to_dict())
+
+@app.route('/proxy/daily-rides/bookings/<booking_number>/cancel', methods=['POST'])
+def proxy_dr_cancel_booking(booking_number):
+    return _proxy_api('POST', f'daily-rides/bookings/{booking_number}/cancel', json=request.get_json() or {})
+
+@app.route('/proxy/daily-rides/my-bookings')
+def proxy_dr_my_bookings():
+    return _proxy_api('GET', 'daily-rides/my-bookings', params=request.args.to_dict())
+
+@app.route('/proxy/daily-rides/bookings/<booking_number>/ticket')
+def proxy_dr_download_ticket(booking_number):
+    try:
+        res = requests.get(
+            f"{API_BASE_URL}/daily-rides/bookings/{booking_number}/ticket",
+            headers=_forward_headers(),
+            params={k: v for k, v in request.args.items() if k != 'token'},
+            timeout=20,
+            stream=True
+        )
+        if res.status_code == 200:
+            return Response(
+                res.iter_content(chunk_size=4096),
+                content_type=res.headers.get('content-type', 'application/pdf'),
+                headers={
+                    'Content-Disposition': res.headers.get('content-disposition', f'inline; filename="Ticket-{booking_number}.pdf"')
+                }
+            )
+        return render_template('404.html', api_base_url=API_BASE_URL), res.status_code
+    except Exception as e:
+        print("TICKET PROXY ERROR:", e)
+        return render_template('404.html', api_base_url=API_BASE_URL), 500
+
+
+# ======================
 # BOOKINGS PAGE
 # ======================
 @app.route('/bookings')
 def bookings():
-    return render_template('bookings/index.html', api_base_url=API_BASE_URL)
+    return render_template('bookings/index.html', active_nav='bookings', robots_noindex=True, api_base_url=API_BASE_URL)
 
 
 # ======================

@@ -282,6 +282,7 @@
                 </form>
             </div>
         </div>
+        @include('car.partials.fleet_extensions')
     </div>
 @endsection
 @section('scripts')
@@ -446,7 +447,10 @@
                         searchable: false,
                         render: function (data, type, row) {
                             return `
-                                       <div class="flex space-x-2 justify-center">
+                                       <div class="flex flex-wrap gap-1.5 justify-center">
+                                           <button type="button" class="manage-vehicles-btn px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-semibold" data-id="${row.id}">
+                                               Vehicles &amp; Seats
+                                           </button>
                                            <button type="button" class="edit-btn px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded text-sm" data-id="${row.id}">
                                                Edit
                                            </button>

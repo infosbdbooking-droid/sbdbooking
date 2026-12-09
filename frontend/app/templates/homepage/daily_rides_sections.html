@@ -1,0 +1,112 @@
+{% if daily_routes and daily_routes|length > 0 %}
+<!-- ========== POPULAR DAILY ROUTES ========== -->
+<section class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-6">
+  <div class="flex items-end justify-between gap-2 mb-3.5">
+    <div>
+      <span class="inline-block text-[10px] font-bold uppercase tracking-wider text-[#C43840]">Fixed Daily Service</span>
+      <h2 class="text-lg sm:text-xl font-bold text-gray-900 leading-tight">Popular Daily Routes</h2>
+    </div>
+    <a href="/daily-rides" class="text-xs font-bold text-[#C43840] hover:underline whitespace-nowrap shrink-0">
+      View All Routes <i class="fa-solid fa-arrow-right ml-0.5 text-[10px]"></i>
+    </a>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+    {% for r in daily_routes[:6] %}
+    <div class="bg-white border border-gray-200/90 rounded-2xl p-3.5 sm:p-4 shadow-2xs hover:shadow-md hover:border-[#C43840]/30 transition-all flex flex-col justify-between gap-3">
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span class="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold px-2 py-0.5 rounded-full">
+            <i class="fa-solid fa-circle-check text-[9px]"></i> Daily Service
+          </span>
+          <span class="text-gray-500 font-medium whitespace-nowrap">
+            {{ r.daily_departures or 0 }} {{ 'Trip' if r.daily_departures == 1 else 'Trips' }}/day
+            {% if r.estimated_duration_minutes %} · ~{{ r.estimated_duration_minutes }}m{% endif %}
+          </span>
+        </div>
+
+        <a href="/daily-rides/{{ r.slug }}" class="block group" title="{{ r.from_location }} → {{ r.to_location }}">
+          <div class="flex items-center gap-2 text-sm sm:text-[15px] font-bold text-gray-900 group-hover:text-[#C43840] transition-colors leading-snug">
+            <span class="truncate">{{ r.from_location | short_place(26) }}</span>
+            <i class="fa-solid fa-arrow-right text-[11px] text-[#C43840] shrink-0"></i>
+            <span class="truncate">{{ r.to_location | short_place(26) }}</span>
+          </div>
+          <p class="text-[11px] text-gray-500 mt-1 truncate">
+            {{ r.route_name | short_place(45) }}
+            {% if r.distance_km %} · {{ r.distance_km|round(1) }} km{% endif %}
+          </p>
+        </a>
+      </div>
+
+      <div class="pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
+        <div class="leading-tight">
+          <span class="block text-[10px] uppercase tracking-wider font-semibold text-gray-400">Starting Fare</span>
+          <span class="text-base font-extrabold text-gray-900">₹{{ (r.min_fare or r.default_fare or 0)|round(0)|int }}</span>
+          <span class="text-[11px] font-medium text-gray-500">/ seat</span>
+        </div>
+        <a href="/daily-rides?route_id={{ r.id }}&from={{ r.from_location|urlencode }}&to={{ r.to_location|urlencode }}&journey_date={{ today_iso }}"
+          class="min-h-[38px] px-4 py-1.5 bg-[#C43840] hover:bg-[#a92d34] text-white text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 shrink-0 shadow-xs">
+          <span>View Rides</span>
+          <i class="fa-solid fa-arrow-right text-[10px]"></i>
+        </a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if today_trips and today_trips|length > 0 %}
+<!-- ========== TODAY'S UPCOMING DAILY RIDES ========== -->
+<section class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-4">
+  <div class="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs">
+    <div class="flex items-end justify-between gap-2 mb-3.5">
+      <div>
+        <h2 class="text-base sm:text-lg font-bold text-gray-900">Today's Upcoming Rides</h2>
+        <p class="text-xs text-gray-500">Live seat availability for {{ today_iso | fmt_date }}</p>
+      </div>
+      <a href="/daily-rides?journey_date={{ today_iso }}" class="text-xs font-bold text-[#C43840] hover:underline whitespace-nowrap shrink-0">
+        See All &rarr;
+      </a>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+      {% for t in today_trips %}
+      <div class="bg-gray-50/70 border border-gray-200 rounded-xl p-3.5 hover:border-[#C43840]/40 transition-colors flex flex-col justify-between gap-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 text-xs">
+              <span class="font-extrabold text-[#C43840]">{{ t.departure_time | fmt_time }}</span>
+              <span class="text-gray-300">·</span>
+              <span class="text-gray-500 truncate">{{ t.car.car_name if t.car else 'Shared Vehicle' }}</span>
+            </div>
+            <h3 class="text-[13px] sm:text-sm font-bold text-gray-900 mt-1 flex items-center gap-1.5 leading-snug" title="{{ t.route.from_location if t.route else '' }} → {{ t.route.to_location if t.route else '' }}">
+              <span class="truncate">{{ (t.route.from_location if t.route else '') | short_place(22) }}</span>
+              <i class="fa-solid fa-arrow-right text-[10px] text-gray-400 shrink-0"></i>
+              <span class="truncate">{{ (t.route.to_location if t.route else '') | short_place(22) }}</span>
+            </h3>
+            <p class="text-[11px] text-gray-500 mt-0.5">
+              {{ 'AC' if t.car and t.car.is_ac == 1 else 'Non-AC' }}
+              {% if t.physical_vehicle and t.physical_vehicle.registration_number %} · {{ t.physical_vehicle.registration_number }}{% endif %}
+            </p>
+          </div>
+          <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+            {{ t.available_seats_count }} left
+          </span>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-gray-200/70">
+          <div class="text-sm font-extrabold text-gray-900">
+            ₹{{ (t.fare_per_seat or 0)|round(0)|int }} <span class="text-[11px] font-normal text-gray-500">/ seat</span>
+          </div>
+          <a href="/daily-rides/trip/{{ t.id }}"
+            class="min-h-[36px] px-3.5 py-1.5 bg-[#C43840] hover:bg-[#a92d34] text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1">
+            Select Seats <i class="fa-solid fa-chevron-right text-[9px]"></i>
+          </a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}

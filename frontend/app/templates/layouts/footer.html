@@ -15,12 +15,14 @@
     <div>
       <h4 class="text-sm font-semibold text-gray-900 mb-2">Quick Links</h4>
       <ul class="space-y-1.5 text-xs sm:text-sm text-gray-600">
-        <li><a href="/" class="hover:text-blue-600 transition">Home</a></li>
-        <li><a href="/about" class="hover:text-blue-600 transition">About Us</a></li>
-        <li><a href="/help" class="hover:text-blue-600 transition">FAQs & Support</a></li>
-        <li><a href="/blogs" class="hover:text-blue-600 transition">Blogs</a></li>
-        <li><a href="/contact" class="hover:text-blue-600 transition">Contact Us</a></li>
-
+        <li><a href="/" class="hover:text-[#C43840] transition">Home</a></li>
+        <li><a href="/daily-rides" class="hover:text-[#C43840] transition">Daily Shared Rides</a></li>
+        <li><a href="/search-results" class="hover:text-[#C43840] transition">Full Cab Rentals</a></li>
+        <li><a href="/bookings" class="hover:text-[#C43840] transition">My Bookings</a></li>
+        <li><a href="/about" class="hover:text-[#C43840] transition">About Us</a></li>
+        <li><a href="/help" class="hover:text-[#C43840] transition">FAQs & Support</a></li>
+        <li><a href="/blogs" class="hover:text-[#C43840] transition">Blogs</a></li>
+        <li><a href="/contact" class="hover:text-[#C43840] transition">Contact Us</a></li>
       </ul>
     </div>
 
@@ -58,38 +60,14 @@
 <script src="{{ url_for('static', filename='dist/Jquery3.7/popper.min.js') }}"></script>
 
 <!-- ========== UI LIBRARIES ========== -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/flowbite/2.2.1/flowbite.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/flowbite/2.2.1/flowbite.min.js"></script>
 <script src="{{ url_for('static', filename='dist/Jconfirm3.3/jquery-confirm.min.js') }}"></script>
-<script src="{{ url_for('static', filename='dist/Fontawesome6.6/all.min.js') }}"></script>
 <script src="{{ url_for('static', filename='dist/select2/select2.min.js') }}"></script>
 <script src="{{ url_for('static', filename='dist/Toastr2.1.4/toastr.min.js') }}"></script>
-<script src="{{ url_for('static', filename='dist/Lightbox2.1/lightbox.min.js') }}"></script>
+<script defer src="{{ url_for('static', filename='dist/Lightbox2.1/lightbox.min.js') }}"></script>
 <script src="{{ url_for('static', filename='dist/Flatpickr/flatpickr.min.js') }}"></script>
-
-<!-- ========== DATATABLES ========== -->
-<script src="{{ url_for('static', filename='dist/Datatable2.18/dataTables.min.js') }}"></script>
-<script src="{{ url_for('static', filename='dist/Datatable2.18/dataTables.buttons.min.js') }}"></script>
-<script src="{{ url_for('static', filename='dist/Datatable2.18/buttons.colVis.min.js') }}"></script>
-<script src="{{ url_for('static', filename='dist/Datatable2.18/buttons.html5.min.js') }}"></script>
-
-<!-- ========== OTHER LIBRARIES ========== -->
-<script src="{{ url_for('static', filename='dist/Typeahead/typeahead.bundle.min.js') }}"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.1.70/pdfmake.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.1.70/vfs_fonts.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="{{ url_for('static', filename='dist/Razor/checkout.js') }}"></script>
-<script src="{{ url_for('static', filename='dist/Lottie5.12/lottie.min.js') }}"></script>
-
-<!-- ========== HIGHCHARTS ========== -->
-<script src="{{ url_for('static', filename='dist/Highcharts12/highcharts.js') }}"></script>
-<script src="https://code.highcharts.com/modules/accessibility.js"></script>
-<script src="https://code.highcharts.com/modules/exporting.js"></script>
-<script src="https://code.highcharts.com/modules/export-data.js"></script>
-
-<!-- ========== GOOGLE TRANSLATE ========== -->
-<script type="text/javascript"
-  src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script defer src="{{ url_for('static', filename='dist/Razor/checkout.js') }}"></script>
 
 <!-- ========== GOOGLE MAPS (Places API) ========== -->
 <script>
@@ -119,15 +97,101 @@
 <script
   src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBmaR3DSseRPUCCvGT0Ru8aK-Jrm39NlTE&libraries=places&callback=initGoogleMaps" async defer></script>
 
-<!-- ========== CUSTOM APP JS ========== -->
-<script src="https://cdn.jsdelivr.net/npm/typed.js@2.0.12"></script>
-
-<!-- API BASE URL -->
+<!-- API BASE URL & SHARED FORMATTERS -->
 <script>
   window.API_BASE_URL = "{{ api_base_url }}";
+  window.sbdShortPlace = function(val, maxLen = 32) {
+    if (!val) return '';
+    const parts = String(val).split(',').map(s => s.trim()).filter(Boolean);
+    if (!parts.length) return String(val).slice(0, maxLen);
+    const first = parts[0];
+    if (first.length <= maxLen) {
+      if (parts.length > 1 && (first.length + parts[1].length + 2) <= maxLen) {
+        return first + ', ' + parts[1];
+      }
+      return first;
+    }
+    return first.slice(0, maxLen - 1).trimEnd() + '…';
+  };
+  window.sbdFmtTime = function(t) {
+    if (!t) return '--:--';
+    const [hS, mS] = String(t).split(':');
+    let h = parseInt(hS, 10);
+    if (isNaN(h)) return String(t).slice(0, 5);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return String(h).padStart(2, '0') + ':' + (mS || '00').slice(0, 2) + ' ' + ampm;
+  };
 </script>
 
 <script src="{{ url_for('static', filename='js/app.js') }}?v={{ asset_version }}"></script>
+
+<script>
+(function() {
+  let reqCount = 0, barTimer = null, lastBtn = null, lastTs = 0;
+  function startBar() {
+    clearInterval(barTimer);
+    const w = document.getElementById('sbdWebBarWrap');
+    const f = document.getElementById('sbdWebBarFill');
+    if (!w || !f) return;
+    w.classList.remove('hidden');
+    let pct = 20;
+    f.style.width = pct + '%';
+    barTimer = setInterval(() => {
+      pct = Math.min(90, pct + Math.max(2, (90 - pct) * 0.2));
+      f.style.width = pct + '%';
+    }, 180);
+  }
+  function finishBar() {
+    clearInterval(barTimer);
+    const w = document.getElementById('sbdWebBarWrap');
+    const f = document.getElementById('sbdWebBarFill');
+    if (!w || !f) return;
+    f.style.width = '100%';
+    setTimeout(() => { if (reqCount === 0) { w.classList.add('hidden'); f.style.width = '0%'; } }, 220);
+  }
+  function lockBtn(b) {
+    if (!b || b.dataset.sbdWebSpin === '1') return () => {};
+    b.dataset.sbdWebSpin = '1';
+    b.dataset.sbdOrig = b.innerHTML;
+    b.disabled = true;
+    b.classList.add('opacity-80', 'cursor-wait');
+    const ic = b.querySelector('i');
+    if (ic) ic.className = 'fa-solid fa-spinner fa-spin mr-1';
+    else b.insertAdjacentHTML('afterbegin', '<i class="fa-solid fa-spinner fa-spin mr-1"></i>');
+    return () => {
+      if (!b || !b.isConnected) return;
+      if (b.dataset.sbdOrig !== undefined) { b.innerHTML = b.dataset.sbdOrig; delete b.dataset.sbdOrig; }
+      b.disabled = false;
+      delete b.dataset.sbdWebSpin;
+      b.classList.remove('opacity-80', 'cursor-wait');
+    };
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button, a[target="_blank"]');
+    if (!b || b.classList.contains('ss-seat-toggle') || b.id === 'mobileMenuBtn' || b.id === 'closeMobileNavBtn') return;
+    if (b.tagName === 'A') {
+      startBar(); const u = lockBtn(b); setTimeout(() => { u(); if (reqCount === 0) finishBar(); }, 700);
+      return;
+    }
+    lastBtn = b; lastTs = Date.now();
+  }, true);
+  if (window.jQuery) {
+    $(document).ajaxSend((evt, jqXHR) => {
+      reqCount++;
+      if (reqCount === 1) startBar();
+      const b = (lastBtn && (Date.now() - lastTs) < 2000 && lastBtn.isConnected) ? lastBtn : null;
+      lastBtn = null;
+      const u = b ? lockBtn(b) : null;
+      jqXHR.always(() => {
+        if (u) u();
+        reqCount = Math.max(0, reqCount - 1);
+        if (reqCount === 0) finishBar();
+      });
+    });
+  }
+})();
+</script>
 
 </body>
 

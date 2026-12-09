@@ -1,0 +1,664 @@
+{% include 'layouts/header.html' %}
+{% include 'login/login.html' %}
+{% include 'layouts/navbar.html' %}
+
+<main class="bg-[#F5F6F8] min-h-screen pb-10">
+  <!-- Breadcrumb & Header Summary -->
+  <section class="bg-white border-b border-gray-200">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-4">
+      <nav aria-label="Breadcrumb" class="flex items-center gap-2 text-xs text-gray-500 mb-2">
+        <a href="/" class="hover:text-[#C43840]">Home</a>
+        <i class="fa-solid fa-chevron-right text-[9px]"></i>
+        <span class="font-semibold text-gray-900">Daily Rides</span>
+      </nav>
+
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 id="srPageHeading" class="text-base sm:text-xl font-extrabold text-gray-900">
+            {% if from_q and to_q %}
+              {{ from_q | short_place(28) }} <span class="text-[#C43840]">&rarr;</span> {{ to_q | short_place(28) }}
+            {% else %}
+              Available Daily Rides
+            {% endif %}
+          </h1>
+          <p class="text-xs sm:text-sm text-gray-500 mt-0.5">
+            Journey Date: <strong id="srSummaryDate" class="text-gray-800">{{ journey_date | fmt_date }}</strong>
+            · <span id="srTripCount">Loading trips...</span>
+          </p>
+        </div>
+
+        <button type="button" id="btnToggleModifySearch"
+          class="min-h-[44px] px-4 py-2 bg-white border border-gray-300 hover:border-[#C43840] text-gray-800 hover:text-[#C43840] rounded-xl text-xs font-bold flex items-center justify-center gap-2 self-start sm:self-auto transition-colors">
+          <i class="fa-solid fa-sliders"></i>
+          <span>Modify Search</span>
+        </button>
+      </div>
+
+      <!-- Modify Search Collapsible Form -->
+      <div id="srModifyBox" class="{{ '' if not (from_q and to_q) else 'hidden' }} mt-4 pt-4 border-t border-gray-100">
+        <form id="srSearchForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-2 lg:col-span-6 grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-2 items-center">
+            <div>
+              <label for="sr_from" class="block text-[11px] font-bold text-gray-500 mb-1">From</label>
+              <select id="sr_from" class="sbd-field w-full px-3 py-2.5 bg-white border border-gray-300 rounded-xl text-sm font-semibold text-gray-900"></select>
+            </div>
+            <div class="flex justify-center sm:pt-5">
+              <button type="button" id="srSwapBtn" aria-label="Swap route locations"
+                class="w-9 h-9 rounded-full bg-gray-100 hover:bg-[#C43840] hover:text-white border border-gray-200 flex items-center justify-center text-gray-600 transition-colors">
+                <i class="fa-solid fa-right-left text-xs"></i>
+              </button>
+            </div>
+            <div>
+              <label for="sr_to" class="block text-[11px] font-bold text-gray-500 mb-1">To</label>
+              <select id="sr_to" class="sbd-field w-full px-3 py-2.5 bg-white border border-gray-300 rounded-xl text-sm font-semibold text-gray-900"></select>
+            </div>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="sr_date" class="block text-[11px] font-bold text-gray-500 mb-1">Journey Date</label>
+            <input type="text" id="sr_date" value="{{ journey_date }}"
+              class="sbd-field w-full px-3 py-2.5 bg-white border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 cursor-pointer">
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="sr_pax" class="block text-[11px] font-bold text-gray-500 mb-1">Passengers</label>
+            <select id="sr_pax" class="sbd-field w-full px-3 py-2.5 bg-white border border-gray-300 rounded-xl text-sm font-semibold text-gray-900">
+              {% for n in range(1, 7) %}
+              <option value="{{ n }}" {{ 'selected' if passengers|string == n|string else '' }}>{{ n }} {{ 'Seat' if n == 1 else 'Seats' }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-2">
+            <button type="submit" class="w-full min-h-[44px] bg-[#C43840] hover:bg-[#a92d34] text-white font-bold rounded-xl text-sm px-4 py-2.5 transition-colors flex items-center justify-center gap-2">
+              <i class="fa-solid fa-magnifying-glass"></i> Update
+            </button>
+          </div>
+        </form>
+        <p id="srFormErr" class="hidden text-xs font-semibold text-[#C43840] mt-2"></p>
+      </div>
+    </div>
+
+    <!-- Horizontal Scrollable Date Selector Strip -->
+    <div class="border-t border-gray-100 bg-gray-50/70">
+      <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex items-center gap-2">
+        <button type="button" id="btnPrevDate" aria-label="Previous date"
+          class="min-h-[40px] min-w-[40px] rounded-xl bg-white border border-gray-200 hover:border-[#C43840] text-gray-700 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-chevron-left text-xs"></i>
+        </button>
+
+        <div id="srDateStrip" class="flex items-center gap-2 overflow-x-auto no-scrollbar flex-1 py-0.5" role="tablist" aria-label="Select journey date"></div>
+
+        <button type="button" id="btnNextDate" aria-label="Next date"
+          class="min-h-[40px] min-w-[40px] rounded-xl bg-white border border-gray-200 hover:border-[#C43840] text-gray-700 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-chevron-right text-xs"></i>
+        </button>
+        <button type="button" id="btnOpenCalDate" aria-label="Open calendar date picker"
+          class="min-h-[40px] px-3 rounded-xl bg-white border border-gray-200 hover:border-[#C43840] text-gray-700 flex items-center gap-1.5 text-xs font-bold shrink-0">
+          <i class="fa-solid fa-calendar-days text-[#C43840]"></i>
+          <span class="hidden sm:inline">Calendar</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Content: Desktop Filter Sidebar + Trips Listing -->
+  <section class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-5">
+    <!-- Mobile Filter & Sort Bar -->
+    <div class="lg:hidden flex items-center justify-between gap-2 mb-4">
+      <button type="button" id="btnOpenMobileFilter"
+        class="min-h-[44px] flex-1 bg-white border border-gray-300 rounded-xl px-3.5 py-2 text-xs font-bold text-gray-800 flex items-center justify-center gap-2">
+        <i class="fa-solid fa-filter text-[#C43840]"></i>
+        <span>Filters</span>
+      </button>
+      <div class="flex-1">
+        <select id="srSortMobile" aria-label="Sort rides"
+          class="w-full min-h-[44px] bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-800">
+          <option value="dep_asc">Sort: Earliest Departure</option>
+          <option value="fare_asc">Sort: Lowest Fare</option>
+          <option value="avail_desc">Sort: Most Seats</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <!-- Desktop Filter Sidebar -->
+      <aside class="hidden lg:block lg:col-span-3 bg-white border border-gray-200 rounded-2xl p-4 shadow-2xs sticky top-24 space-y-4">
+        <div class="flex items-center justify-between pb-2 border-b border-gray-100">
+          <h2 class="text-sm font-bold text-gray-900">Filter Rides</h2>
+          <button type="button" class="sr-reset-filters text-xs font-semibold text-[#C43840] hover:underline">Reset</button>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-gray-700 mb-1.5">Departure Time</label>
+          <div class="space-y-1.5 text-xs text-gray-700">
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="flt-time rounded text-[#C43840]" value="morning"> Morning (Before 12 PM)</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="flt-time rounded text-[#C43840]" value="afternoon"> Afternoon (12 PM – 5 PM)</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="flt-time rounded text-[#C43840]" value="evening"> Evening (After 5 PM)</label>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-gray-700 mb-1.5">AC / Comfort</label>
+          <select id="fltAc" class="sbd-field w-full px-2.5 py-2 border border-gray-300 rounded-lg text-xs font-semibold">
+            <option value="">All Vehicles</option>
+            <option value="1">AC Only</option>
+            <option value="0">Non-AC Only</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-gray-700 mb-1.5">Vehicle Type</label>
+          <select id="fltVehicleType" class="sbd-field w-full px-2.5 py-2 border border-gray-300 rounded-lg text-xs font-semibold">
+            <option value="">All Types</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-gray-700 mb-1.5">Max Fare per Seat (₹)</label>
+          <input type="number" id="fltMaxFare" min="0" placeholder="e.g. 200"
+            class="sbd-field w-full px-2.5 py-2 border border-gray-300 rounded-lg text-xs">
+        </div>
+
+        <label class="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer pt-1">
+          <input type="checkbox" id="fltOnlyAvail" checked class="rounded text-[#C43840]"> Hide sold-out trips
+        </label>
+      </aside>
+
+      <!-- Main Trips Column -->
+      <div class="lg:col-span-9 space-y-3.5">
+        <!-- Desktop Sort Strip -->
+        <div class="hidden lg:flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-2.5">
+          <span class="text-xs font-semibold text-gray-600" id="srDesktopCount">Showing rides</span>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="text-gray-500 font-semibold">Sort by:</span>
+            <button type="button" data-sort="dep_asc" class="sr-sort-btn px-3 py-1 rounded-lg font-bold bg-[#C43840] text-white">Earliest Departure</button>
+            <button type="button" data-sort="fare_asc" class="sr-sort-btn px-3 py-1 rounded-lg font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">Lowest Fare</button>
+            <button type="button" data-sort="avail_desc" class="sr-sort-btn px-3 py-1 rounded-lg font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">Highest Availability</button>
+          </div>
+        </div>
+
+        <!-- Skeleton Loading State -->
+        <div id="srLoadingState" class="space-y-3">
+          {% for _ in range(3) %}
+          <div class="bg-white border border-gray-200 rounded-2xl p-4 space-y-3">
+            <div class="flex justify-between gap-4">
+              <div class="sbd-skeleton h-20 w-28 rounded-xl"></div>
+              <div class="flex-1 space-y-2">
+                <div class="sbd-skeleton h-5 w-48 rounded"></div>
+                <div class="sbd-skeleton h-4 w-72 rounded"></div>
+                <div class="sbd-skeleton h-4 w-36 rounded"></div>
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+
+        <!-- Trips List Container -->
+        <div id="srTripsContainer" class="space-y-3.5 hidden"></div>
+
+        <!-- Empty State -->
+        <div id="srEmptyState" class="hidden bg-white border border-gray-200 rounded-2xl p-8 text-center">
+          <div class="w-16 h-16 mx-auto bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400">
+            <i class="fa-solid fa-route text-2xl"></i>
+          </div>
+          <h2 class="text-base sm:text-lg font-bold text-gray-900">No Daily Rides Found</h2>
+          <p class="text-xs sm:text-sm text-gray-500 mt-1 max-w-md mx-auto">
+            No matching scheduled departures were found for the selected date or filters. Try checking the next available date or resetting filters.
+          </p>
+          <div class="mt-4 flex flex-wrap justify-center gap-2.5">
+            <button type="button" class="sr-reset-filters min-h-[42px] px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold">
+              Reset Filters
+            </button>
+            <button type="button" id="btnTryNextDay" class="min-h-[42px] px-4 py-2 bg-[#C43840] hover:bg-[#a92d34] text-white rounded-xl text-xs font-bold">
+              Check Tomorrow's Rides
+            </button>
+          </div>
+        </div>
+
+        <!-- Error State -->
+        <div id="srErrorState" class="hidden bg-white border border-red-200 rounded-2xl p-8 text-center">
+          <div class="w-14 h-14 mx-auto bg-red-50 rounded-full flex items-center justify-center mb-3 text-[#C43840]">
+            <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+          </div>
+          <h2 class="text-base font-bold text-gray-900">Unable to Load Rides</h2>
+          <p id="srErrorMsg" class="text-xs sm:text-sm text-gray-600 mt-1">Please check your internet connection and retry.</p>
+          <button type="button" id="btnRetrySearch" class="mt-4 min-h-[44px] px-5 py-2 bg-[#C43840] text-white rounded-xl text-xs font-bold">
+            <i class="fa-solid fa-rotate-right mr-1"></i> Retry
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Mobile Bottom-Sheet Filters Modal -->
+<div id="mobileFilterSheet" class="hidden fixed inset-0 z-[9980] lg:hidden" role="dialog" aria-modal="true" aria-label="Ride filters">
+  <div id="mobileFilterBackdrop" class="fixed inset-0 bg-black/50"></div>
+  <div class="fixed bottom-0 left-0 right-0 bg-white rounded-t-2xl shadow-2xl p-5 max-h-[82vh] overflow-y-auto z-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+    <div class="flex items-center justify-between pb-3 mb-4 border-b border-gray-100">
+      <h3 class="text-base font-bold text-gray-900">Filter Rides</h3>
+      <button type="button" id="btnCloseMobileFilter" class="min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-500 text-xl">&times;</button>
+    </div>
+
+    <div class="space-y-4 text-sm">
+      <div>
+        <label class="block text-xs font-bold text-gray-700 mb-2">Departure Time</label>
+        <div class="grid grid-cols-1 gap-2 text-xs">
+          <label class="flex items-center gap-2"><input type="checkbox" class="mflt-time rounded text-[#C43840]" value="morning"> Morning (Before 12 PM)</label>
+          <label class="flex items-center gap-2"><input type="checkbox" class="mflt-time rounded text-[#C43840]" value="afternoon"> Afternoon (12 PM – 5 PM)</label>
+          <label class="flex items-center gap-2"><input type="checkbox" class="mflt-time rounded text-[#C43840]" value="evening"> Evening (After 5 PM)</label>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-gray-700 mb-1">AC Preference</label>
+        <select id="mFltAc" class="w-full min-h-[44px] px-3 border border-gray-300 rounded-xl text-xs font-semibold">
+          <option value="">All Vehicles</option>
+          <option value="1">AC Only</option>
+          <option value="0">Non-AC Only</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-gray-700 mb-1">Max Fare (₹)</label>
+        <input type="number" id="mFltMaxFare" min="0" placeholder="Any fare" class="w-full min-h-[44px] px-3 border border-gray-300 rounded-xl text-xs">
+      </div>
+      <label class="flex items-center gap-2 text-xs font-semibold text-gray-700">
+        <input type="checkbox" id="mFltOnlyAvail" checked class="rounded text-[#C43840]"> Hide sold-out trips
+      </label>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 mt-5 pt-3 border-t border-gray-100">
+      <button type="button" class="sr-reset-filters min-h-[44px] border border-gray-300 rounded-xl font-bold text-xs text-gray-700">Reset</button>
+      <button type="button" id="btnApplyMobileFilter" class="min-h-[44px] bg-[#C43840] text-white rounded-xl font-bold text-xs">Apply Filters</button>
+    </div>
+  </div>
+</div>
+
+{% include 'layouts/footer.html' %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const routes = {{ (daily_routes or []) | tojson | safe }};
+  const meta = {{ (daily_meta or {}) | tojson | safe }};
+  const windowDays = parseInt(meta.advance_booking_window_days || 30, 10);
+  const todayIso = '{{ today_iso }}';
+
+  let state = {
+    routeId: '{{ selected_route_id }}',
+    from: '{{ from_q|e }}',
+    to: '{{ to_q|e }}',
+    journeyDate: '{{ journey_date }}' || todayIso,
+    passengers: parseInt('{{ passengers or 1 }}', 10) || 1,
+    sortBy: 'dep_asc',
+    rawTrips: [],
+  };
+
+  const maxDate = new Date(todayIso + 'T00:00:00');
+  maxDate.setDate(maxDate.getDate() + Math.max(1, windowDays));
+
+  let srFlatpickr = null;
+  if (typeof flatpickr !== 'undefined') {
+    srFlatpickr = flatpickr('#sr_date', {
+      altInput: true,
+      altFormat: 'd M, Y',
+      dateFormat: 'Y-m-d',
+      minDate: 'today',
+      maxDate: maxDate,
+      defaultDate: state.journeyDate,
+      disableMobile: 'true',
+      onChange: function(_, dateStr) {
+        if (dateStr) {
+          state.journeyDate = dateStr;
+          renderDateStrip();
+          fetchTrips();
+        }
+      }
+    });
+  }
+
+  function formatTime(t) {
+    if (!t) return '--:--';
+    const [hS, mS] = String(t).split(':');
+    let h = parseInt(hS, 10);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${String(h).padStart(2, '0')}:${mS} ${ampm}`;
+  }
+
+  function populateModifySelects() {
+    const fmtPlace = window.sbdShortPlace || (s => s);
+    const $from = $('#sr_from');
+    const $to = $('#sr_to');
+    const origins = Array.from(new Set(routes.map(r => r.from_location))).filter(Boolean);
+    $from.html('<option value="">All Origins</option>' + origins.map(o => `<option value="${o}">${fmtPlace(o, 32)}</option>`).join(''));
+    if (state.from) $from.val(state.from);
+
+    function syncDest() {
+      const f = $from.val();
+      const filtered = f ? routes.filter(r => r.from_location === f) : routes;
+      const dests = Array.from(new Set(filtered.map(r => r.to_location))).filter(Boolean);
+      const prev = $to.val() || state.to;
+      $to.html('<option value="">All Destinations</option>' + dests.map(d => `<option value="${d}">${fmtPlace(d, 32)}</option>`).join(''));
+      if (prev && dests.includes(prev)) $to.val(prev);
+      else if (f && dests.length === 1) $to.val(dests[0]);
+    }
+    syncDest();
+    $from.off('change').on('change', syncDest);
+  }
+  populateModifySelects();
+
+  $('#btnToggleModifySearch').on('click', () => $('#srModifyBox').toggleClass('hidden'));
+  $('#srSwapBtn').on('click', () => {
+    const f = $('#sr_from').val();
+    const t = $('#sr_to').val();
+    if (!t) return;
+    $('#sr_from').val(t).trigger('change');
+    if (f) $('#sr_to').val(f);
+  });
+
+  $('#srSearchForm').on('submit', function(e) {
+    e.preventDefault();
+    const f = $('#sr_from').val();
+    const t = $('#sr_to').val();
+    const dt = $('#sr_date').val() || todayIso;
+    const pax = parseInt($('#sr_pax').val(), 10) || 1;
+    $('#srFormErr').addClass('hidden');
+    if (f && t && f === t) {
+      $('#srFormErr').text('Starting and destination locations cannot be the same.').removeClass('hidden');
+      return;
+    }
+    const match = (f && t) ? routes.find(r => r.from_location === f && r.to_location === t) : null;
+    if (f && t && !match) {
+      $('#srFormErr').text('No active daily route connects this exact pair.').removeClass('hidden');
+      return;
+    }
+    state.from = f;
+    state.to = t;
+    state.routeId = match ? String(match.id) : '';
+    state.journeyDate = dt;
+    state.passengers = pax;
+    renderDateStrip();
+    fetchTrips();
+  });
+
+  function renderDateStrip() {
+    const base = new Date(state.journeyDate + 'T00:00:00');
+    const minD = new Date(todayIso + 'T00:00:00');
+    let start = new Date(base);
+    start.setDate(start.getDate() - 1);
+    if (start < minD) start = new Date(minD);
+
+    let html = '';
+    for (let i = 0; i < 8; i++) {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      if (d > maxDate) break;
+      const iso = d.toISOString().slice(0, 10);
+      const isSelected = iso === state.journeyDate;
+      const lblDay = d.toLocaleDateString('en-IN', { weekday: 'short' });
+      const lblDate = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+      html += `
+        <button type="button" data-date="${iso}" role="tab" aria-selected="${isSelected}"
+          class="sr-date-pill min-h-[42px] px-3 py-1.5 rounded-xl border text-center shrink-0 transition-colors ${isSelected ? 'bg-[#C43840] border-[#C43840] text-white shadow-sm' : 'bg-white border-gray-200 text-gray-700 hover:border-[#C43840]'}">
+          <span class="block text-[10px] font-bold uppercase ${isSelected ? 'text-white/90' : 'text-gray-400'}">${lblDay}</span>
+          <span class="block text-xs font-extrabold whitespace-nowrap">${lblDate}</span>
+        </button>`;
+    }
+    $('#srDateStrip').html(html);
+  }
+  renderDateStrip();
+
+  $(document).on('click', '.sr-date-pill', function() {
+    const dt = $(this).data('date');
+    state.journeyDate = dt;
+    if (srFlatpickr) srFlatpickr.setDate(dt, false);
+    else $('#sr_date').val(dt);
+    renderDateStrip();
+    fetchTrips();
+  });
+
+  function shiftDate(delta) {
+    const cur = new Date(state.journeyDate + 'T00:00:00');
+    const minD = new Date(todayIso + 'T00:00:00');
+    cur.setDate(cur.getDate() + delta);
+    if (cur < minD || cur > maxDate) return;
+    const iso = cur.toISOString().slice(0, 10);
+    state.journeyDate = iso;
+    if (srFlatpickr) srFlatpickr.setDate(iso, false);
+    else $('#sr_date').val(iso);
+    renderDateStrip();
+    fetchTrips();
+  }
+  $('#btnPrevDate').on('click', () => shiftDate(-1));
+  $('#btnNextDate').on('click', () => shiftDate(1));
+  $('#btnTryNextDay').on('click', () => shiftDate(1));
+  $('#btnOpenCalDate').on('click', () => {
+    $('#srModifyBox').removeClass('hidden');
+    if (srFlatpickr) srFlatpickr.open();
+  });
+
+  function updateHeaderText(visibleCount) {
+    const fmtPlace = window.sbdShortPlace || (s => s);
+    if (state.from && state.to) {
+      $('#srPageHeading').html(`${fmtPlace(state.from, 28)} <span class="text-[#C43840]">&rarr;</span> ${fmtPlace(state.to, 28)}`);
+    } else if (state.from) {
+      $('#srPageHeading').text(`Daily Rides from ${fmtPlace(state.from, 30)}`);
+    } else {
+      $('#srPageHeading').text('Available Daily Rides');
+    }
+    const fmt = new Date(state.journeyDate + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    $('#srSummaryDate').text(fmt);
+    $('#srTripCount').text(`${visibleCount} ${visibleCount === 1 ? 'trip' : 'trips'} found`);
+    $('#srDesktopCount').text(`Showing ${visibleCount} daily ${visibleCount === 1 ? 'departure' : 'departures'}`);
+  }
+
+  function populateVehicleTypeFilter(trips) {
+    const types = Array.from(new Set(trips.map(t => t.car?.car_type?.car_type).filter(Boolean)));
+    const cur = $('#fltVehicleType').val();
+    $('#fltVehicleType').html('<option value="">All Types</option>' + types.map(tp => `<option value="${tp}">${tp}</option>`).join(''));
+    if (cur && types.includes(cur)) $('#fltVehicleType').val(cur);
+  }
+
+  function applyFiltersAndRender() {
+    let list = [...state.rawTrips];
+
+    // Desktop vs Mobile filter source check
+    const timeBuckets = [];
+    $('.flt-time:checked, .mflt-time:checked').each(function() { timeBuckets.push($(this).val()); });
+    const acVal = $('#fltAc').val() !== '' ? $('#fltAc').val() : $('#mFltAc').val();
+    const typeVal = $('#fltVehicleType').val();
+    const maxFare = parseFloat($('#fltMaxFare').val() || $('#mFltMaxFare').val() || '');
+    const hideSoldOut = $('#fltOnlyAvail').is(':checked') && $('#mFltOnlyAvail').is(':checked');
+
+    if (timeBuckets.length) {
+      list = list.filter(t => {
+        const hr = parseInt(String(t.departure_time || '00').split(':')[0], 10);
+        if (timeBuckets.includes('morning') && hr < 12) return true;
+        if (timeBuckets.includes('afternoon') && hr >= 12 && hr < 17) return true;
+        if (timeBuckets.includes('evening') && hr >= 17) return true;
+        return false;
+      });
+    }
+    if (acVal !== '') {
+      list = list.filter(t => String(t.car?.is_ac ?? 0) === acVal);
+    }
+    if (typeVal) {
+      list = list.filter(t => t.car?.car_type?.car_type === typeVal);
+    }
+    if (!isNaN(maxFare) && maxFare > 0) {
+      list = list.filter(t => parseFloat(t.fare_per_seat || 0) <= maxFare);
+    }
+    if (hideSoldOut) {
+      list = list.filter(t => (t.available_seats_count || 0) >= 1);
+    }
+
+    // Sort
+    if (state.sortBy === 'fare_asc') {
+      list.sort((a, b) => parseFloat(a.fare_per_seat) - parseFloat(b.fare_per_seat));
+    } else if (state.sortBy === 'avail_desc') {
+      list.sort((a, b) => (b.available_seats_count || 0) - (a.available_seats_count || 0));
+    } else {
+      list.sort((a, b) => String(a.departure_time).localeCompare(String(b.departure_time)));
+    }
+
+    updateHeaderText(list.length);
+
+    if (!list.length) {
+      $('#srTripsContainer').addClass('hidden').empty();
+      $('#srEmptyState').removeClass('hidden');
+      return;
+    }
+
+    $('#srEmptyState').addClass('hidden');
+    let html = '';
+    list.forEach(t => {
+      const avail = parseInt(t.available_seats_count || 0, 10);
+      const total = parseInt(t.total_passenger_seats || 0, 10);
+      const soldOut = avail <= 0;
+      const notEnoughForPax = avail > 0 && avail < state.passengers;
+      const carImg = t.car?.car_photos || '/static/images/car_placeholder.svg';
+      const carName = t.car?.car_name || 'Shared Cab';
+      const carType = t.car?.car_type?.car_type || 'Passenger Vehicle';
+      const isAc = t.car?.is_ac === 1;
+      const durMins = t.route?.estimated_duration_minutes ? `${t.route.estimated_duration_minutes} mins` : '';
+      const fmtPlace = window.sbdShortPlace || (s => s);
+      const fromFull = t.route?.from_location || state.from || '-';
+      const toFull = t.route?.to_location || state.to || '-';
+      const fromLoc = fmtPlace(fromFull, 22);
+      const toLoc = fmtPlace(toFull, 22);
+      const fare = Math.round(parseFloat(t.fare_per_seat || 0));
+
+      html += `
+        <article class="bg-white border border-gray-200 rounded-2xl p-4 shadow-2xs hover:shadow-md transition-shadow">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+            <!-- Left: Vehicle Image + Name (and Fare on Mobile) -->
+            <div class="md:col-span-4 flex items-center gap-3.5">
+              <img src="${carImg}" alt="${carName}" loading="lazy"
+                onerror="this.src='/static/images/car_placeholder.svg'"
+                class="w-24 h-18 sm:w-28 sm:h-20 object-cover rounded-xl border border-gray-100 bg-gray-50 shrink-0">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-start justify-between gap-2 md:block">
+                  <div>
+                    <h3 class="text-sm sm:text-base font-extrabold text-gray-900 truncate">${carName}</h3>
+                    <p class="text-[11px] font-semibold text-gray-500">${carType} · ${isAc ? '<span class="text-emerald-700">AC</span>' : 'Non-AC'}</p>
+                  </div>
+                  <div class="md:hidden text-right shrink-0">
+                    <span class="text-base font-extrabold text-gray-900">₹${fare}</span>
+                    <span class="block text-[10px] text-gray-500">per seat</span>
+                  </div>
+                </div>
+                <p class="text-[11px] text-gray-400 mt-1">${t.physical_vehicle?.registration_number || ''}</p>
+              </div>
+            </div>
+
+            <!-- Center: Timings & Route -->
+            <div class="md:col-span-5 flex items-center justify-between gap-2 bg-gray-50 md:bg-transparent rounded-xl p-3 md:p-0">
+              <div class="text-left">
+                <span class="block text-sm sm:text-base font-extrabold text-gray-900">${formatTime(t.departure_time)}</span>
+                <span class="block text-xs text-gray-600 font-medium truncate max-w-[115px] sm:max-w-[140px]">${fromLoc}</span>
+              </div>
+              <div class="flex-1 px-2 text-center">
+                <span class="text-[10px] font-semibold text-gray-500 block">${durMins}</span>
+                <div class="flex items-center gap-1 my-1">
+                  <span class="w-2 h-2 rounded-full bg-[#C43840]"></span>
+                  <div class="flex-1 h-[2px] bg-gray-300"></div>
+                  <i class="fa-solid fa-car-side text-[10px] text-gray-500"></i>
+                  <div class="flex-1 h-[2px] bg-gray-300"></div>
+                  <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+                </div>
+                <span class="text-[10px] text-gray-400">${(t.route?.stops || []).length} stops</span>
+              </div>
+              <div class="text-right">
+                <span class="block text-sm sm:text-base font-extrabold text-gray-900">${formatTime(t.arrival_time)}</span>
+                <span class="block text-xs text-gray-600 font-medium truncate max-w-[115px] sm:max-w-[140px]">${toLoc}</span>
+              </div>
+            </div>
+
+            <!-- Right: Availability, Fare & Action -->
+            <div class="md:col-span-3 flex md:flex-col items-center md:items-end justify-between gap-2 pt-2 md:pt-0 border-t md:border-t-0 border-gray-100">
+              <div class="text-left md:text-right">
+                <div class="hidden md:block text-xl font-extrabold text-gray-900">₹${fare} <span class="text-xs font-normal text-gray-500">/ seat</span></div>
+                ${soldOut
+                  ? '<span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">Sold Out</span>'
+                  : `<span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">${avail} of ${total} seats left</span>`
+                }
+                ${notEnoughForPax ? `<p class="text-[10px] text-amber-700 font-semibold mt-0.5">Only ${avail} available</p>` : ''}
+              </div>
+
+              ${soldOut
+                ? `<button type="button" disabled class="min-h-[44px] px-4 py-2 bg-gray-200 text-gray-500 rounded-xl text-xs font-bold cursor-not-allowed">Sold Out</button>`
+                : `<a href="/daily-rides/trip/${t.id}?pax=${state.passengers}" class="min-h-[44px] px-5 py-2.5 bg-[#C43840] hover:bg-[#a92d34] text-white rounded-xl text-xs font-bold shadow-sm transition-colors inline-flex items-center justify-center gap-1.5">
+                    <span>Select Seats</span>
+                    <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                   </a>`
+              }
+            </div>
+          </div>
+        </article>`;
+    });
+
+    $('#srTripsContainer').html(html).removeClass('hidden');
+  }
+
+  function fetchTrips() {
+    $('#srErrorState, #srEmptyState, #srTripsContainer').addClass('hidden');
+    $('#srLoadingState').removeClass('hidden');
+
+    const params = { journey_date: state.journeyDate };
+    if (state.routeId) params.route_id = state.routeId;
+    else {
+      if (state.from) params.from = state.from;
+      if (state.to) params.to = state.to;
+    }
+
+    $.get('/proxy/daily-rides/trips', params)
+      .done(res => {
+        $('#srLoadingState').addClass('hidden');
+        if (!res || res.status !== 1) {
+          $('#srErrorMsg').text(res?.message || 'Could not load daily trips.');
+          $('#srErrorState').removeClass('hidden');
+          return;
+        }
+        state.rawTrips = res.data || [];
+        populateVehicleTypeFilter(state.rawTrips);
+        applyFiltersAndRender();
+      })
+      .fail(() => {
+        $('#srLoadingState').addClass('hidden');
+        $('#srErrorMsg').text('Network error while checking live seat availability. Please try again.');
+        $('#srErrorState').removeClass('hidden');
+      });
+  }
+
+  // Filters & Sorting bindings
+  $('.flt-time, #fltAc, #fltVehicleType, #fltMaxFare, #fltOnlyAvail').on('change input', applyFiltersAndRender);
+  $('#srSortMobile').on('change', function() {
+    state.sortBy = $(this).val();
+    applyFiltersAndRender();
+  });
+  $('.sr-sort-btn').on('click', function() {
+    state.sortBy = $(this).data('sort');
+    $('.sr-sort-btn').removeClass('bg-[#C43840] text-white').addClass('bg-gray-100 text-gray-700');
+    $(this).addClass('bg-[#C43840] text-white').removeClass('bg-gray-100 text-gray-700');
+    applyFiltersAndRender();
+  });
+  $('.sr-reset-filters').on('click', function() {
+    $('.flt-time, .mflt-time').prop('checked', false);
+    $('#fltAc, #mFltAc, #fltVehicleType, #fltMaxFare, #mFltMaxFare').val('');
+    $('#fltOnlyAvail, #mFltOnlyAvail').prop('checked', true);
+    $('#mobileFilterSheet').addClass('hidden');
+    applyFiltersAndRender();
+  });
+
+  // Mobile filter sheet
+  $('#btnOpenMobileFilter').on('click', () => $('#mobileFilterSheet').removeClass('hidden'));
+  $('#btnCloseMobileFilter, #mobileFilterBackdrop').on('click', () => $('#mobileFilterSheet').addClass('hidden'));
+  $('#btnApplyMobileFilter').on('click', () => {
+    $('#mobileFilterSheet').addClass('hidden');
+    applyFiltersAndRender();
+  });
+  $('#btnRetrySearch').on('click', fetchTrips);
+
+  fetchTrips();
+});
+</script>

@@ -26,15 +26,18 @@ class CheckAuthentication
         }
 
 
-        if (!Session::has('permission_titles')) {
-            $permissionTitles = DB::table('permission_role')
-                ->join('permissions', 'permission_role.permission_id', '=', 'permissions.id')
-                ->where('permission_role.role_id', $user->role_id)
-                ->pluck('permissions.title')
-                ->toArray();
-
-            Session::put('permission_titles', $permissionTitles);
-        }
+        $permissionTitles = \Illuminate\Support\Facades\Cache::remember(
+            'role_permissions_' . ($user->role_id ?? 0),
+            60,
+            function () use ($user) {
+                return DB::table('permission_role')
+                    ->join('permissions', 'permission_role.permission_id', '=', 'permissions.id')
+                    ->where('permission_role.role_id', $user->role_id)
+                    ->pluck('permissions.title')
+                    ->toArray();
+            }
+        );
+        Session::put('permission_titles', $permissionTitles);
 
         $setting = Settings::first();
         Session::put('logged_id', $user->id);

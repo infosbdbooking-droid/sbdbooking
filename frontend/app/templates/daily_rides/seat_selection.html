@@ -1,0 +1,878 @@
+{% include 'layouts/header.html' %}
+{% include 'login/login.html' %}
+{% include 'layouts/navbar.html' %}
+
+<main class="bg-[#F5F6F8] min-h-screen pb-28 lg:pb-12">
+  <!-- Top Breadcrumb & Step Indicator -->
+  <section class="bg-white border-b border-gray-200">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-xs text-gray-500">
+          <a href="/daily-rides" class="hover:text-[#C43840] font-semibold"><i class="fa-solid fa-arrow-left mr-1"></i>All Daily Rides</a>
+          <span>/</span>
+          <span class="font-bold text-gray-900">Seat Booking</span>
+        </div>
+
+        <ol class="flex items-center gap-2 sm:gap-4 text-xs font-bold" aria-label="Booking steps">
+          <li id="stepInd1" class="flex items-center gap-1.5 text-[#C43840]">
+            <span class="w-5 h-5 rounded-full bg-[#C43840] text-white flex items-center justify-center text-[11px]">1</span>
+            <span>Seats</span>
+          </li>
+          <span class="text-gray-300">&rsaquo;</span>
+          <li id="stepInd2" class="flex items-center gap-1.5 text-gray-400">
+            <span class="w-5 h-5 rounded-full bg-gray-200 text-gray-600 flex items-center justify-center text-[11px]">2</span>
+            <span>Passengers</span>
+          </li>
+          <span class="text-gray-300">&rsaquo;</span>
+          <li id="stepInd3" class="flex items-center gap-1.5 text-gray-400">
+            <span class="w-5 h-5 rounded-full bg-gray-200 text-gray-600 flex items-center justify-center text-[11px]">3</span>
+            <span>Review &amp; Pay</span>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- Active Seat Hold Countdown Banner -->
+  <div id="holdTimerBanner" class="hidden bg-amber-50 border-b border-amber-200">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2 text-amber-900 font-semibold">
+        <i class="fa-solid fa-hourglass-half text-amber-600 animate-pulse"></i>
+        <span>Your selected seats (<strong id="holdSeatsLabel"></strong>) are reserved for <strong id="holdCountdownText" class="text-[#C43840] font-extrabold">05:00</strong> minutes.</span>
+      </div>
+      <button type="button" id="btnReleaseAndEditSeats" class="text-xs font-bold text-[#C43840] hover:underline">
+        Change Seats
+      </button>
+    </div>
+  </div>
+
+  <!-- Loading Skeleton -->
+  <section id="ssLoadingWrap" class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-7 bg-white border border-gray-200 rounded-2xl p-5 space-y-4">
+        <div class="sbd-skeleton h-16 w-full rounded-xl"></div>
+        <div class="sbd-skeleton h-72 w-full rounded-xl"></div>
+      </div>
+      <div class="lg:col-span-5 bg-white border border-gray-200 rounded-2xl p-5 space-y-3">
+        <div class="sbd-skeleton h-8 w-44 rounded"></div>
+        <div class="sbd-skeleton h-32 w-full rounded-xl"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Error Banner -->
+  <section id="ssErrorWrap" class="hidden max-w-3xl mx-auto px-3 py-10">
+    <div class="bg-white border border-red-200 rounded-2xl p-6 text-center shadow-sm">
+      <div class="w-14 h-14 mx-auto rounded-full bg-red-50 text-[#C43840] flex items-center justify-center mb-3">
+        <i class="fa-solid fa-circle-exclamation text-2xl"></i>
+      </div>
+      <h1 class="text-lg font-bold text-gray-900">Unable to Load Trip</h1>
+      <p id="ssErrorText" class="text-sm text-gray-600 mt-1">This trip may have departed, been cancelled, or is temporarily unavailable.</p>
+      <div class="mt-4 flex justify-center gap-3">
+        <a href="/daily-rides" class="min-h-[44px] px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold inline-flex items-center">Browse Daily Rides</a>
+        <button type="button" id="btnRetryLoadTrip" class="min-h-[44px] px-5 py-2.5 bg-[#C43840] text-white rounded-xl text-xs font-bold">Retry</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Two-Column Checkout Workspace -->
+  <section id="ssMainWrap" class="hidden max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-5">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- LEFT COLUMN (7 cols): Trip Summary Card + Dynamic Steps -->
+      <div class="lg:col-span-7 space-y-4">
+
+        <!-- Trip Header Card -->
+        <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-2xs flex items-center gap-3.5">
+          <img id="ssCarPhoto" src="/static/images/car_placeholder.svg" alt="Vehicle image"
+            class="w-20 h-16 sm:w-24 sm:h-18 rounded-xl object-cover border border-gray-100 bg-gray-50 shrink-0">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h1 id="ssRouteHeading" class="text-base sm:text-lg font-extrabold text-gray-900 truncate">Route</h1>
+              <span id="ssFareBadge" class="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-red-50 text-[#C43840] border border-red-200">₹0 / seat</span>
+            </div>
+            <p id="ssTripMeta" class="text-xs text-gray-600 mt-1"></p>
+            <p id="ssCarMeta" class="text-[11px] font-semibold text-gray-500 mt-0.5"></p>
+          </div>
+        </div>
+
+        <!-- STEP 1: DYNAMIC SEAT MAP -->
+        <div id="ssStep1Panel" class="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-gray-900">Select Your Seats</h2>
+              <p class="text-xs text-gray-500">Tap available seats below. Driver seat is reserved for the captain.</p>
+            </div>
+            <button type="button" id="btnRefreshSeats" class="min-h-[36px] px-3 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold">
+              <i class="fa-solid fa-arrows-rotate mr-1"></i>Refresh
+            </button>
+          </div>
+
+          <!-- Accessible Seat Status Legend -->
+          <div class="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-gray-700 bg-gray-50 border border-gray-100 rounded-xl p-2.5">
+            <span class="inline-flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-[#f0fdf4] border border-[#16a34a] inline-flex items-center justify-center text-[9px] text-[#166534]">✓</span> Available</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-[#C43840] border border-[#991b1b] inline-flex items-center justify-center text-[9px] text-white">★</span> Selected</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-[#e5e7eb] border border-[#d1d5db] inline-flex items-center justify-center text-[9px] text-gray-500">✕</span> Booked</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-[#fffbeb] border border-[#f59e0b] inline-flex items-center justify-center text-[9px] text-amber-800">◷</span> Held</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-[#374151] inline-flex items-center justify-center text-[9px] text-white">−</span> Disabled</span>
+          </div>
+
+          <!-- Actual Vehicle Seat Layout Container -->
+          <div class="overflow-x-auto py-2">
+            <div class="mx-auto max-w-md bg-gray-50 border border-gray-200 rounded-2xl p-4">
+              <div class="text-center text-[10px] font-bold uppercase tracking-widest text-gray-400 pb-2 mb-3 border-b border-gray-200">
+                Front of Vehicle &uarr;
+              </div>
+              <div id="ssSeatGrid" class="space-y-2.5 flex flex-col items-center"></div>
+            </div>
+          </div>
+          <p id="ssStep1Err" class="hidden text-xs font-semibold text-[#C43840]"></p>
+        </div>
+
+        <!-- STEP 2: PASSENGER DETAILS & PICKUP / DROP SELECTION -->
+        <div id="ssStep2Panel" class="hidden space-y-4">
+          <!-- Contact & Auth Sync -->
+          <div class="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
+              <h2 class="text-base font-bold text-gray-900">Contact &amp; Boarding Details</h2>
+              <button type="button" id="btnCheckoutLogin" class="text-xs font-bold text-[#C43840] hover:underline">
+                <i class="fa-solid fa-circle-user mr-1"></i><span>Login to Auto-fill</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label for="bkContactName" class="block text-xs font-bold text-gray-700 mb-1">Contact Name <span class="text-[#C43840]">*</span></label>
+                <input type="text" id="bkContactName" required placeholder="Full Name"
+                  class="sbd-field w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-xl text-sm">
+              </div>
+              <div>
+                <label for="bkContactMobile" class="block text-xs font-bold text-gray-700 mb-1">Mobile Number <span class="text-[#C43840]">*</span></label>
+                <input type="tel" id="bkContactMobile" maxlength="10" required placeholder="10-digit mobile"
+                  class="sbd-field w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-xl text-sm">
+              </div>
+              <div>
+                <label for="bkContactEmail" class="block text-xs font-bold text-gray-700 mb-1">Email (Optional)</label>
+                <input type="email" id="bkContactEmail" placeholder="ticket@example.com"
+                  class="sbd-field w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-xl text-sm">
+              </div>
+            </div>
+
+            <!-- Validated Pickup & Drop Points -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div>
+                <label for="bkPickupPoint" class="block text-xs font-bold text-gray-700 mb-1">Pickup Point <span class="text-[#C43840]">*</span></label>
+                <select id="bkPickupPoint" class="sbd-field w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-xl text-sm font-semibold"></select>
+                <p id="bkPickupHint" class="text-[11px] text-gray-500 mt-1"></p>
+              </div>
+              <div>
+                <label for="bkDropPoint" class="block text-xs font-bold text-gray-700 mb-1">Drop Point <span class="text-[#C43840]">*</span></label>
+                <select id="bkDropPoint" class="sbd-field w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-xl text-sm font-semibold"></select>
+                <p id="bkDropHint" class="text-[11px] text-gray-500 mt-1"></p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Per-Seat Passenger Forms -->
+          <div class="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
+            <h2 class="text-base font-bold text-gray-900 pb-2 border-b border-gray-100">Passenger Details</h2>
+            <div id="bkPassengersContainer" class="space-y-3"></div>
+          </div>
+
+          <p id="ssStep2Err" class="hidden text-xs font-semibold text-[#C43840] bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"></p>
+        </div>
+
+        <!-- STEP 3: BOOKING SUMMARY & PAYMENT -->
+        <div id="ssStep3Panel" class="hidden space-y-4">
+          <div class="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+            <div class="flex items-center justify-between pb-2 border-b border-gray-100">
+              <h2 class="text-base font-bold text-gray-900">Review Booking &amp; Select Payment</h2>
+              <button type="button" id="btnBackToPassengers" class="text-xs font-bold text-[#C43840] hover:underline">Edit Passengers</button>
+            </div>
+
+            <div id="ssReviewDetails" class="bg-gray-50 border border-gray-100 rounded-xl p-3.5 text-xs space-y-2"></div>
+
+            <!-- Backend-enabled Payment Methods -->
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">Available Payment Options</h3>
+              <div id="ssPaymentMethodsWrap" class="space-y-2"></div>
+            </div>
+
+            <!-- Cancellation Policy & Terms -->
+            <div class="bg-gray-50 border border-gray-200 rounded-xl p-3.5 text-xs text-gray-600 space-y-1.5">
+              <p class="font-bold text-gray-800"><i class="fa-solid fa-shield-halved text-[#C43840] mr-1"></i>Cancellation &amp; Refund Policy</p>
+              <ul id="ssPolicyList" class="list-disc pl-4 space-y-0.5 text-[11px]"></ul>
+            </div>
+
+            <label class="flex items-start gap-2.5 text-xs text-gray-700 cursor-pointer pt-1">
+              <input type="checkbox" id="bkAgreeTerms" class="mt-0.5 rounded text-[#C43840]">
+              <span>I confirm all passenger details are accurate and agree to SBD Tour &amp; Travels terms and cancellation policy.</span>
+            </label>
+
+            <p id="ssStep3Err" class="hidden text-xs font-semibold text-[#C43840] bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"></p>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- RIGHT COLUMN (5 cols): Sticky Desktop Booking Summary -->
+      <aside class="lg:col-span-5 lg:sticky lg:top-24 bg-white border border-gray-200 rounded-2xl p-5 shadow-sm space-y-4">
+        <h2 class="text-base font-extrabold text-gray-900 pb-2 border-b border-gray-100">Fare &amp; Seat Summary</h2>
+
+        <div class="space-y-2 text-sm">
+          <div class="flex justify-between">
+            <span class="text-gray-600">Selected Seats</span>
+            <strong id="sumSeats" class="text-gray-900">None selected</strong>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-600">Passenger Count</span>
+            <strong id="sumPaxCount" class="text-gray-900">0</strong>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-600">Fare per Seat</span>
+            <strong id="sumFareEach" class="text-gray-900">₹0</strong>
+          </div>
+          <div id="sumBoardingRow" class="hidden pt-2 border-t border-gray-100 text-xs text-gray-600 space-y-1">
+            <div class="flex justify-between"><span>Pickup:</span><strong id="sumPickup" class="text-gray-800 text-right"></strong></div>
+            <div class="flex justify-between"><span>Drop:</span><strong id="sumDrop" class="text-gray-800 text-right"></strong></div>
+          </div>
+          <div class="pt-3 border-t border-gray-200 flex justify-between items-center">
+            <span class="font-bold text-gray-900">Total Payable</span>
+            <span id="sumTotalFare" class="text-xl font-extrabold text-[#C43840]">₹0</span>
+          </div>
+        </div>
+
+        <!-- Desktop Primary Action Button -->
+        <div class="hidden lg:block pt-2 space-y-2">
+          <button type="button" id="btnDesktopAction"
+            class="w-full min-h-[48px] bg-[#C43840] hover:bg-[#a92d34] text-white font-bold rounded-xl text-sm shadow-md transition-all flex items-center justify-center gap-2">
+            <span>Continue to Passenger Details</span>
+            <i class="fa-solid fa-arrow-right text-xs"></i>
+          </button>
+          <button type="button" id="btnDesktopSecondary" class="hidden w-full min-h-[42px] border border-gray-300 hover:bg-gray-50 text-gray-700 font-bold rounded-xl text-xs">
+            Back to Seat Selection
+          </button>
+        </div>
+      </aside>
+
+    </div>
+  </section>
+
+  <!-- Sticky Mobile Bottom Checkout Bar (Zero Overlap with Bottom Nav) -->
+  <div id="ssMobileStickyBar" class="hidden lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-gray-200 shadow-[0_-6px_24px_rgba(0,0,0,0.1)] px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
+    <div class="flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-[11px] font-semibold text-gray-500 truncate"><span id="mobSeatsText">No seats</span></p>
+        <p class="text-base font-extrabold text-gray-900" id="mobTotalFare">₹0</p>
+      </div>
+      <button type="button" id="btnMobileAction"
+        class="min-h-[46px] px-5 py-2.5 bg-[#C43840] hover:bg-[#a92d34] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md flex items-center gap-2 shrink-0">
+        <span>Continue</span>
+        <i class="fa-solid fa-arrow-right text-xs"></i>
+      </button>
+    </div>
+  </div>
+</main>
+
+{% include 'layouts/footer.html' %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const TRIP_ID = {{ trip_id | int }};
+  let trip = null;
+  let meta = {};
+  let layout = null;
+  let seatStatuses = [];
+  let selectedSeats = [];
+  let currentStep = 1;
+  let holdToken = null;
+  let holdExpiresAt = null;
+  let holdTimerInterval = null;
+  let pickupOptions = [];
+  let dropOptions = [];
+
+  function fmtTime(t) {
+    if (!t) return '--:--';
+    const [hS, mS] = String(t).split(':');
+    let h = parseInt(hS, 10);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${String(h).padStart(2, '0')}:${mS} ${ampm}`;
+  }
+
+  function addMinsToTime(t, mins) {
+    if (!t) return '';
+    const [hS, mS] = String(t).split(':');
+    const total = parseInt(hS, 10) * 60 + parseInt(mS, 10) + (parseInt(mins, 10) || 0);
+    const h = Math.floor((total % 1440) / 60);
+    const m = total % 60;
+    return fmtTime(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+  }
+
+  function getAuthHeaders() {
+    const tk = localStorage.getItem('customer_token');
+    return tk ? { Authorization: 'Bearer ' + tk } : {};
+  }
+
+  function prefillCustomerInfo() {
+    try {
+      const tk = localStorage.getItem('customer_token');
+      const raw = localStorage.getItem('customer_data');
+      if (tk && raw) {
+        const u = JSON.parse(raw);
+        if (!$('#bkContactName').val()) $('#bkContactName').val(u.name || '');
+        if (!$('#bkContactMobile').val()) $('#bkContactMobile').val(u.mobile || '');
+        if (!$('#bkContactEmail').val() && u.email) $('#bkContactEmail').val(u.email);
+        $('#btnCheckoutLogin span').text('Logged in as ' + (u.name || u.mobile));
+      }
+    } catch (e) {}
+  }
+
+  // Keep user inside checkout if they log in during checkout
+  window.sbdOnCustomerLoggedIn = function(userData) {
+    if (userData) {
+      if (!$('#bkContactName').val()) $('#bkContactName').val(userData.name || '');
+      if (!$('#bkContactMobile').val()) $('#bkContactMobile').val(userData.mobile || '');
+      if (userData.email) $('#bkContactEmail').val(userData.email);
+      $('#btnCheckoutLogin span').text('Logged in as ' + (userData.name || userData.mobile));
+    }
+  };
+  $('#btnCheckoutLogin').on('click', () => $('#loginModal').removeClass('hidden'));
+
+  function updateSummaryPanel() {
+    const fare = parseFloat(trip?.fare_per_seat || 0);
+    const total = Math.round(fare * selectedSeats.length * 100) / 100;
+    const seatsText = selectedSeats.length ? selectedSeats.join(', ') : 'None selected';
+
+    $('#sumSeats').text(seatsText);
+    $('#sumPaxCount').text(selectedSeats.length);
+    $('#sumFareEach').text('₹' + Math.round(fare));
+    $('#sumTotalFare').text('₹' + total.toLocaleString('en-IN'));
+
+    $('#mobSeatsText').text(selectedSeats.length ? `Seats: ${seatsText}` : 'Select seats to continue');
+    $('#mobTotalFare').text('₹' + total.toLocaleString('en-IN'));
+  }
+
+  function syncStepUI() {
+    $('#ssStep1Panel').toggleClass('hidden', currentStep !== 1);
+    $('#ssStep2Panel').toggleClass('hidden', currentStep !== 2);
+    $('#ssStep3Panel').toggleClass('hidden', currentStep !== 3);
+
+    const setInd = ($el, active, done) => {
+      $el.removeClass('text-[#C43840] text-emerald-700 text-gray-400');
+      const $b = $el.find('span').first();
+      $b.removeClass('bg-[#C43840] bg-emerald-600 bg-gray-200 text-white text-gray-600');
+      if (active) { $el.addClass('text-[#C43840]'); $b.addClass('bg-[#C43840] text-white'); }
+      else if (done) { $el.addClass('text-emerald-700'); $b.addClass('bg-emerald-600 text-white'); }
+      else { $el.addClass('text-gray-400'); $b.addClass('bg-gray-200 text-gray-600'); }
+    };
+    setInd($('#stepInd1'), currentStep === 1, currentStep > 1);
+    setInd($('#stepInd2'), currentStep === 2, currentStep > 2);
+    setInd($('#stepInd3'), currentStep === 3, false);
+
+    if (currentStep === 1) {
+      $('#btnDesktopAction span, #btnMobileAction span').text('Continue to Passengers');
+      $('#btnDesktopSecondary').addClass('hidden');
+      $('#sumBoardingRow').addClass('hidden');
+    } else if (currentStep === 2) {
+      $('#btnDesktopAction span, #btnMobileAction span').text('Continue to Payment');
+      $('#btnDesktopSecondary').removeClass('hidden').text('Change Seats');
+      $('#sumBoardingRow').removeClass('hidden');
+    } else {
+      $('#btnDesktopAction span, #btnMobileAction span').text('Confirm Seat Booking');
+      $('#btnDesktopSecondary').removeClass('hidden').text('Edit Passenger Details');
+      $('#sumBoardingRow').removeClass('hidden');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderSeatGrid() {
+    const rows = layout?.rows || 4;
+    const cols = layout?.cols || 4;
+    const cells = layout?.layout_json || [];
+    const bySeat = {};
+    seatStatuses.forEach(s => { bySeat[s.seat_number] = s; });
+
+    let html = '';
+    for (let r = 0; r < rows; r++) {
+      html += `<div class="grid gap-2 justify-center" style="grid-template-columns: repeat(${cols}, minmax(44px, 50px));">`;
+      for (let c = 0; c < cols; c++) {
+        const cell = cells.find(x => x.row === r && x.col === c);
+        if (!cell || cell.type === 'empty' || cell.type === 'aisle') {
+          html += `<div class="w-11 h-11 flex items-center justify-center text-gray-300 text-xs">${cell?.type === 'aisle' ? '·' : ''}</div>`;
+          continue;
+        }
+        if (cell.type === 'driver') {
+          html += `<div class="sbd-seat-driver" aria-label="Driver seat (not selectable)" title="Driver"><i class="fa-solid fa-steering-wheel text-xs mb-0.5"></i>DRV</div>`;
+          continue;
+        }
+
+        const seatNo = cell.seat_no;
+        const stObj = bySeat[seatNo] || { status: cell.type === 'disabled' ? 'disabled' : 'available' };
+        const st = stObj.status;
+        const isSelected = selectedSeats.includes(seatNo);
+
+        let cls = 'sbd-seat-available';
+        let disabledAttr = '';
+        let symbol = '✓';
+        let ariaStatus = 'available';
+
+        if (isSelected) {
+          cls = 'sbd-seat-selected';
+          symbol = '★';
+          ariaStatus = 'selected';
+        } else if (st === 'booked') {
+          cls = 'sbd-seat-booked';
+          disabledAttr = 'disabled';
+          symbol = '✕';
+          ariaStatus = 'booked';
+        } else if (st === 'held') {
+          cls = 'sbd-seat-held';
+          disabledAttr = 'disabled';
+          symbol = '◷';
+          ariaStatus = 'temporarily held';
+        } else if (st === 'disabled' || cell.type === 'disabled') {
+          cls = 'sbd-seat-disabled';
+          disabledAttr = 'disabled';
+          symbol = '−';
+          ariaStatus = 'disabled';
+        }
+
+        html += `
+          <button type="button" class="sbd-seat-btn ss-seat-toggle ${cls}" data-seat="${seatNo}"
+            aria-label="Seat ${seatNo}, ${ariaStatus}" ${disabledAttr}>
+            <span>${seatNo}</span>
+            <span class="text-[9px] font-normal opacity-80">${symbol}</span>
+          </button>`;
+      }
+      html += '</div>';
+    }
+    $('#ssSeatGrid').html(html);
+  }
+
+  $(document).on('click', '.ss-seat-toggle', function() {
+    if (currentStep !== 1) return;
+    const seat = $(this).data('seat');
+    $('#ssStep1Err').addClass('hidden');
+    if (selectedSeats.includes(seat)) {
+      selectedSeats = selectedSeats.filter(s => s !== seat);
+    } else {
+      selectedSeats.push(seat);
+    }
+    renderSeatGrid();
+    updateSummaryPanel();
+  });
+
+  function populateStopsDropdowns() {
+    const route = trip?.route;
+    const stops = (route?.stops || []).slice().sort((a, b) => a.stop_sequence - b.stop_sequence);
+
+    pickupOptions = [{
+      key: 'origin',
+      stop_id: null,
+      seq: 0,
+      name: route?.from_location || 'Origin',
+      time: fmtTime(trip?.departure_time),
+      landmark: 'Starting point'
+    }];
+    stops.forEach(s => {
+      if (s.pickup_allowed) {
+        pickupOptions.push({
+          key: 'stop_' + s.id,
+          stop_id: s.id,
+          seq: s.stop_sequence,
+          name: s.stop_name,
+          time: addMinsToTime(trip?.departure_time, s.arrival_offset_minutes),
+          landmark: s.landmark || ''
+        });
+      }
+    });
+
+    dropOptions = [];
+    stops.forEach(s => {
+      if (s.drop_allowed) {
+        dropOptions.push({
+          key: 'stop_' + s.id,
+          stop_id: s.id,
+          seq: s.stop_sequence,
+          name: s.stop_name,
+          time: addMinsToTime(trip?.departure_time, s.arrival_offset_minutes),
+          landmark: s.landmark || ''
+        });
+      }
+    });
+    dropOptions.push({
+      key: 'dest',
+      stop_id: null,
+      seq: 99999,
+      name: route?.to_location || 'Destination',
+      time: fmtTime(trip?.arrival_time),
+      landmark: 'Final destination'
+    });
+
+    $('#bkPickupPoint').html(pickupOptions.map(o => `<option value="${o.key}">${o.name} (${o.time})</option>`).join(''));
+    syncValidDropOptions();
+  }
+
+  function syncValidDropOptions() {
+    const pkKey = $('#bkPickupPoint').val();
+    const pk = pickupOptions.find(p => p.key === pkKey) || pickupOptions[0];
+    const validDrops = dropOptions.filter(d => d.seq > pk.seq);
+    const prevDrop = $('#bkDropPoint').val();
+    $('#bkDropPoint').html(validDrops.map(d => `<option value="${d.key}">${d.name} (${d.time})</option>`).join(''));
+    if (prevDrop && validDrops.some(d => d.key === prevDrop)) {
+      $('#bkDropPoint').val(prevDrop);
+    } else if (validDrops.length) {
+      $('#bkDropPoint').val(validDrops[validDrops.length - 1].key);
+    }
+
+    const drKey = $('#bkDropPoint').val();
+    const dr = validDrops.find(d => d.key === drKey) || validDrops[validDrops.length - 1];
+    $('#bkPickupHint').text(pk?.landmark ? `Landmark: ${pk.landmark}` : '');
+    $('#bkDropHint').text(dr?.landmark ? `Landmark: ${dr.landmark}` : '');
+    $('#sumPickup').text(pk ? `${pk.name} (${pk.time})` : '');
+    $('#sumDrop').text(dr ? `${dr.name} (${dr.time})` : '');
+  }
+
+  $('#bkPickupPoint').on('change', syncValidDropOptions);
+  $('#bkDropPoint').on('change', syncValidDropOptions);
+
+  function buildPassengerForms() {
+    const defName = $('#bkContactName').val().trim();
+    const defMob = $('#bkContactMobile').val().trim();
+    let html = '';
+    selectedSeats.forEach((seat, idx) => {
+      html += `
+        <div class="pax-card border border-gray-200 rounded-xl p-3.5 bg-gray-50/70" data-seat="${seat}">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-extrabold text-gray-900">Passenger ${idx + 1}</span>
+            <span class="px-2 py-0.5 rounded bg-[#C43840] text-white text-[11px] font-bold">Seat ${seat}</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">Full Name *</label>
+              <input type="text" class="pax-name sbd-field w-full min-h-[42px] px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs"
+                value="${idx === 0 ? defName : ''}" placeholder="Passenger full name" required>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">Mobile *</label>
+              <input type="tel" maxlength="10" class="pax-mobile sbd-field w-full min-h-[42px] px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs"
+                value="${idx === 0 ? defMob : ''}" placeholder="10-digit mobile" required>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <div>
+                <label class="block text-[11px] font-bold text-gray-600 mb-1">Age</label>
+                <input type="number" min="1" max="120" class="pax-age sbd-field w-full min-h-[42px] px-2 py-1.5 bg-white border border-gray-300 rounded-lg text-xs" placeholder="Opt">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-gray-600 mb-1">Gender</label>
+                <select class="pax-gender sbd-field w-full min-h-[42px] px-1.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs">
+                  <option value="">Opt</option>
+                  <option value="male">M</option>
+                  <option value="female">F</option>
+                  <option value="other">O</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    });
+    $('#bkPassengersContainer').html(html);
+  }
+
+  function startHoldTimer(expiresIso) {
+    clearInterval(holdTimerInterval);
+    holdExpiresAt = new Date(expiresIso).getTime();
+    $('#holdSeatsLabel').text(selectedSeats.join(', '));
+    $('#holdTimerBanner').removeClass('hidden');
+
+    function tick() {
+      const diffMs = holdExpiresAt - Date.now();
+      if (diffMs <= 0) {
+        clearInterval(holdTimerInterval);
+        $('#holdCountdownText').text('00:00');
+        releaseActiveHold(true);
+        return;
+      }
+      const totalSec = Math.ceil(diffMs / 1000);
+      const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const secs = String(totalSec % 60).padStart(2, '0');
+      $('#holdCountdownText').text(`${mins}:${secs}`);
+    }
+    tick();
+    holdTimerInterval = setInterval(tick, 1000);
+  }
+
+  function releaseActiveHold(expired = false) {
+    clearInterval(holdTimerInterval);
+    $('#holdTimerBanner').addClass('hidden');
+    const tk = holdToken;
+    holdToken = null;
+
+    if (tk) {
+      $.ajax({
+        url: '/proxy/daily-rides/holds/release',
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ trip_id: TRIP_ID, hold_token: tk })
+      }).always(() => refreshSeatsOnly());
+    } else {
+      refreshSeatsOnly();
+    }
+
+    if (expired) {
+      selectedSeats = [];
+      currentStep = 1;
+      syncStepUI();
+      updateSummaryPanel();
+      $('#ssStep1Err').text('Your 5-minute seat hold expired. Fresh availability has been loaded — please select your seats again.').removeClass('hidden');
+    }
+  }
+
+  function renderPaymentMethodsAndPolicy() {
+    const methods = meta.payment_methods || [
+      { id: 'pay_at_boarding', label: 'Pay at Boarding (Cash / UPI)', badge: 'Zero Advance', description: 'Pay directly when boarding.' }
+    ];
+    let html = '';
+    methods.forEach((m, idx) => {
+      html += `
+        <label class="flex items-start gap-3 p-3.5 rounded-xl border ${idx === 0 ? 'border-[#C43840] bg-red-50/30' : 'border-gray-200 bg-white'} cursor-pointer">
+          <input type="radio" name="bkPayMethod" value="${m.id}" ${idx === 0 ? 'checked' : ''} class="mt-1 text-[#C43840]">
+          <div class="flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-bold text-gray-900">${m.label}</span>
+              ${m.badge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">${m.badge}</span>` : ''}
+            </div>
+            <p class="text-xs text-gray-500 mt-0.5">${m.description || ''}</p>
+          </div>
+        </label>`;
+    });
+    $('#ssPaymentMethodsWrap').html(html);
+
+    const pol = meta.cancellation_policy || {};
+    const h = pol.free_cancel_hours ?? 2;
+    const p = pol.partial_fee_percent ?? 20;
+    const nr = pol.no_refund_minutes ?? 30;
+    $('#ssPolicyList').html(`
+      <li>Free cancellation up to ${h} hours before departure.</li>
+      <li>${p}% cancellation fee if cancelled between ${nr} minutes and ${h} hours before departure.</li>
+      <li>No refund within ${nr} minutes of departure. Offline cash bookings require no advance refund.</li>
+    `);
+  }
+
+  function handlePrimaryAction() {
+    if (currentStep === 1) {
+      if (!selectedSeats.length) {
+        $('#ssStep1Err').text('Please select at least 1 seat to proceed.').removeClass('hidden');
+        return;
+      }
+      $('#ssStep1Err').addClass('hidden');
+      const $btns = $('#btnDesktopAction, #btnMobileAction').prop('disabled', true);
+      $.ajax({
+        url: '/proxy/daily-rides/holds',
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ trip_id: TRIP_ID, seat_numbers: selectedSeats })
+      }).done(res => {
+        if (res.status === 1 && res.data?.hold_token) {
+          holdToken = res.data.hold_token;
+          startHoldTimer(res.data.expires_at);
+          currentStep = 2;
+          syncStepUI();
+          prefillCustomerInfo();
+          populateStopsDropdowns();
+          buildPassengerForms();
+        } else {
+          $('#ssStep1Err').text(res?.message || 'Selected seats are no longer available.').removeClass('hidden');
+          refreshSeatsOnly();
+        }
+      }).fail(xhr => {
+        $('#ssStep1Err').text(xhr.responseJSON?.message || 'Could not reserve selected seats. Refreshing availability...').removeClass('hidden');
+        refreshSeatsOnly();
+      }).always(() => $btns.prop('disabled', false));
+      return;
+    }
+
+    if (currentStep === 2) {
+      $('#ssStep2Err').addClass('hidden');
+      const cName = $('#bkContactName').val().trim();
+      const cMob = $('#bkContactMobile').val().trim();
+      if (!cName || !/^\d{10}$/.test(cMob)) {
+        $('#ssStep2Err').text('Please enter contact full name and a valid 10-digit mobile number.').removeClass('hidden');
+        return;
+      }
+
+      const passengers = [];
+      let validPax = true;
+      $('#bkPassengersContainer .pax-card').each(function() {
+        const nm = $(this).find('.pax-name').val().trim();
+        const mb = $(this).find('.pax-mobile').val().trim();
+        if (!nm || !/^\d{10}$/.test(mb)) validPax = false;
+        passengers.push({
+          seat_number: $(this).data('seat'),
+          passenger_name: nm,
+          mobile: mb,
+          age: $(this).find('.pax-age').val() ? parseInt($(this).find('.pax-age').val(), 10) : null,
+          gender: $(this).find('.pax-gender').val() || null,
+        });
+      });
+      if (!validPax) {
+        $('#ssStep2Err').text('Please fill valid name and 10-digit mobile number for each selected passenger.').removeClass('hidden');
+        return;
+      }
+
+      const pk = pickupOptions.find(p => p.key === $('#bkPickupPoint').val());
+      const dr = dropOptions.find(d => d.key === $('#bkDropPoint').val());
+      if (!pk || !dr || pk.seq >= dr.seq) {
+        $('#ssStep2Err').text('Pickup point must come before Drop point along the route.').removeClass('hidden');
+        return;
+      }
+
+      const fmtPlace = window.sbdShortPlace || (s => s);
+      const paxNamesHtml = passengers.map(p => `<span class="inline-block px-2 py-0.5 bg-white border border-gray-200 rounded mr-1 mb-1"><strong>${p.seat_number}:</strong> ${p.passenger_name}</span>`).join('');
+      $('#ssReviewDetails').html(`
+        <div class="flex justify-between gap-2"><span>Route:</span><strong class="text-gray-900 text-right">${fmtPlace(trip.route.from_location, 26)} &rarr; ${fmtPlace(trip.route.to_location, 26)}</strong></div>
+        <div class="flex justify-between gap-2"><span>Date &amp; Time:</span><strong class="text-gray-900">${String(trip.journey_date).slice(0, 10)} · ${fmtTime(trip.departure_time)}</strong></div>
+        <div class="flex justify-between gap-2"><span>Pickup &rarr; Drop:</span><strong class="text-gray-900 text-right">${fmtPlace(pk.name, 24)} &rarr; ${fmtPlace(dr.name, 24)}</strong></div>
+        <div class="pt-1 border-t border-gray-200"><span class="block text-gray-500 mb-1">Passengers:</span>${paxNamesHtml}</div>
+      `);
+
+      currentStep = 3;
+      syncStepUI();
+      return;
+    }
+
+    if (currentStep === 3) {
+      $('#ssStep3Err').addClass('hidden');
+      if (!$('#bkAgreeTerms').is(':checked')) {
+        $('#ssStep3Err').text('Please agree to the booking terms and cancellation policy before confirming.').removeClass('hidden');
+        return;
+      }
+      const payMethod = $('input[name="bkPayMethod"]:checked').val() || 'pay_at_boarding';
+      const pk = pickupOptions.find(p => p.key === $('#bkPickupPoint').val());
+      const dr = dropOptions.find(d => d.key === $('#bkDropPoint').val());
+      const passengers = [];
+      $('#bkPassengersContainer .pax-card').each(function() {
+        passengers.push({
+          seat_number: $(this).data('seat'),
+          passenger_name: $(this).find('.pax-name').val().trim(),
+          mobile: $(this).find('.pax-mobile').val().trim(),
+          age: $(this).find('.pax-age').val() ? parseInt($(this).find('.pax-age').val(), 10) : null,
+          gender: $(this).find('.pax-gender').val() || null,
+        });
+      });
+
+      const payload = {
+        trip_id: TRIP_ID,
+        hold_token: holdToken,
+        customer_name: $('#bkContactName').val().trim(),
+        customer_mobile: $('#bkContactMobile').val().trim(),
+        customer_email: $('#bkContactEmail').val().trim() || null,
+        pickup_stop_id: pk?.stop_id || null,
+        drop_stop_id: dr?.stop_id || null,
+        pickup_point: pk?.name,
+        drop_point: dr?.name,
+        seat_numbers: selectedSeats,
+        passengers: passengers,
+        payment_method: payMethod,
+        booking_source: 'website',
+      };
+
+      const $btns = $('#btnDesktopAction, #btnMobileAction').prop('disabled', true);
+      $.ajax({
+        url: '/proxy/daily-rides/bookings',
+        type: 'POST',
+        contentType: 'application/json',
+        headers: getAuthHeaders(),
+        data: JSON.stringify(payload)
+      }).done(res => {
+        if (res.status === 1 && res.data?.booking_number) {
+          clearInterval(holdTimerInterval);
+          sessionStorage.setItem('sbd_last_dr_booking', JSON.stringify({
+            booking_number: res.data.booking_number,
+            customer_mobile: payload.customer_mobile
+          }));
+          window.location.href = `/daily-rides/booking/${res.data.booking_number}?mobile=${encodeURIComponent(payload.customer_mobile)}`;
+        } else {
+          $('#ssStep3Err').text(res?.message || 'Booking could not be confirmed.').removeClass('hidden');
+        }
+      }).fail(xhr => {
+        $('#ssStep3Err').text(xhr.responseJSON?.message || 'Booking failed. Your seat hold may have expired or seats were booked.').removeClass('hidden');
+      }).always(() => $btns.prop('disabled', false));
+    }
+  }
+
+  $('#btnDesktopAction, #btnMobileAction').on('click', handlePrimaryAction);
+  $('#btnDesktopSecondary').on('click', () => {
+    if (currentStep === 2) {
+      releaseActiveHold(false);
+      currentStep = 1;
+      syncStepUI();
+    } else if (currentStep === 3) {
+      currentStep = 2;
+      syncStepUI();
+    }
+  });
+  $('#btnBackToPassengers').on('click', () => { currentStep = 2; syncStepUI(); });
+  $('#btnReleaseAndEditSeats').on('click', () => {
+    releaseActiveHold(false);
+    currentStep = 1;
+    syncStepUI();
+  });
+
+  function refreshSeatsOnly() {
+    $.get(`/proxy/daily-rides/trips/${TRIP_ID}/seat-availability`).done(res => {
+      if (res.status === 1 && res.data) {
+        layout = res.data.layout || layout;
+        seatStatuses = res.data.seats || [];
+        renderSeatGrid();
+      }
+    });
+  }
+  $('#btnRefreshSeats').on('click', refreshSeatsOnly);
+
+  function loadTrip() {
+    $('#ssErrorWrap, #ssMainWrap, #ssMobileStickyBar').addClass('hidden');
+    $('#ssLoadingWrap').removeClass('hidden');
+
+    $.when(
+      $.get(`/proxy/daily-rides/trips/${TRIP_ID}`),
+      $.get(`/proxy/daily-rides/trips/${TRIP_ID}/seat-availability`)
+    ).done((rTrip, rSeats) => {
+      const tRes = rTrip[0];
+      const sRes = rSeats[0];
+      if (tRes?.status !== 1 || !tRes.data) {
+        $('#ssLoadingWrap').addClass('hidden');
+        $('#ssErrorWrap').removeClass('hidden');
+        return;
+      }
+      trip = tRes.data;
+      meta = tRes.meta || {};
+      layout = sRes?.data?.layout || trip.seat_layout;
+      seatStatuses = sRes?.data?.seats || [];
+
+      const fmtPlace = window.sbdShortPlace || (s => s);
+      $('#ssCarPhoto').attr('src', trip.car?.car_photos || '/static/images/car_placeholder.svg');
+      $('#ssRouteHeading').html(`${fmtPlace(trip.route?.from_location || '', 26)} <span class="text-[#C43840]">&rarr;</span> ${fmtPlace(trip.route?.to_location || '', 26)}`);
+      $('#ssFareBadge').text(`₹${Math.round(trip.fare_per_seat || 0)} / seat`);
+      $('#ssTripMeta').text(`${String(trip.journey_date).slice(0, 10)} · ${fmtTime(trip.departure_time)} → ${fmtTime(trip.arrival_time)}`);
+      $('#ssCarMeta').text(`${trip.car?.car_name || 'Vehicle'} · ${trip.car?.is_ac === 1 ? 'AC' : 'Non-AC'} · ${trip.physical_vehicle?.registration_number || ''}`);
+
+      renderPaymentMethodsAndPolicy();
+      renderSeatGrid();
+      updateSummaryPanel();
+      syncStepUI();
+
+      $('#ssLoadingWrap').addClass('hidden');
+      $('#ssMainWrap, #ssMobileStickyBar').removeClass('hidden');
+    }).fail(() => {
+      $('#ssLoadingWrap').addClass('hidden');
+      $('#ssErrorText').text('Unable to load live seat layout for this trip. It may no longer accept online bookings.');
+      $('#ssErrorWrap').removeClass('hidden');
+    });
+  }
+
+  $('#btnRetryLoadTrip').on('click', loadTrip);
+  loadTrip();
+});
+</script>

@@ -40,12 +40,13 @@ $(document).ready(function () {
                     const settings = response.data;
                     console.log("✅ Logo URL from API:", settings.logo);
 
-                    // Update Logo
+                    // Update Logo only if URL successfully loads
                     if (settings.logo) {
-                        $("#dynamicLogo").attr("src", settings.logo);
-                        console.log("✅ Logo updated to:", settings.logo);
-                    } else {
-                        console.warn("⚠️ No logo in settings response");
+                        const probe = new Image();
+                        probe.onload = function() {
+                            $("#dynamicLogo").attr("src", settings.logo);
+                        };
+                        probe.src = settings.logo;
                     }
 
                     // Update Copyright
@@ -255,7 +256,13 @@ $(document).ready(function () {
                 localStorage.setItem("customer_data", JSON.stringify(res.data));
                 showToast("Success", res.message || "Registration Successful 🎉", "success");
                 $("#loginModal").addClass("hidden");
-                
+                btn.html(originalText).prop('disabled', false);
+
+                if (typeof window.sbdOnCustomerLoggedIn === 'function') {
+                    window.sbdOnCustomerLoggedIn(res.data, res.token);
+                    return;
+                }
+
                 setTimeout(() => {
                     location.reload();
                 }, 800);

@@ -669,3 +669,131 @@ input:focus, button:focus, textarea:focus, select:focus, .flatpickr-input, .flat
 .faq-item div:not(.hidden) {
     animation: faqFadeIn 0.3s ease-out;
 }
+
+/* ========================================================
+   SBD Daily Rides Responsive & Accessibility System (#C43840)
+   ======================================================== */
+:root {
+    --sbd-primary: #C43840;
+    --sbd-primary-hover: #a92d34;
+    --sbd-seat-available: #16a34a;
+    --sbd-seat-booked: #9ca3af;
+    --sbd-seat-selected: #C43840;
+    --sbd-seat-held: #f59e0b;
+    --sbd-seat-disabled: #374151;
+}
+
+html, body {
+    overflow-x: clip;
+    font-weight: 400 !important;
+    color: #0f172a;
+}
+
+@media (max-width: 767px) {
+    body {
+        padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    }
+}
+
+/* Restore accessible keyboard focus indicators */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+    outline: 2px solid var(--sbd-primary) !important;
+    outline-offset: 2px !important;
+}
+
+.sbd-field:focus,
+.sbd-field:focus-visible {
+    border: 1px solid var(--sbd-primary) !important;
+    box-shadow: 0 0 0 3px rgba(196, 56, 64, 0.14) !important;
+    outline: none !important;
+}
+
+/* Seat layout map cells */
+.sbd-seat-btn {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 0.65rem;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.1;
+    border: 1.5px solid transparent;
+    transition: transform 0.12s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+    user-select: none;
+}
+
+.sbd-seat-available {
+    background-color: #f0fdf4;
+    border-color: var(--sbd-seat-available);
+    color: #166534;
+    cursor: pointer;
+}
+.sbd-seat-available:hover {
+    background-color: #dcfce7;
+    transform: translateY(-1px);
+}
+
+.sbd-seat-selected {
+    background-color: var(--sbd-seat-selected);
+    border-color: #991b1b;
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(196, 56, 64, 0.35);
+    cursor: pointer;
+}
+
+.sbd-seat-booked {
+    background-color: #e5e7eb;
+    border-color: #d1d5db;
+    color: #6b7280;
+    cursor: not-allowed;
+}
+
+.sbd-seat-held {
+    background-color: #fffbeb;
+    border-color: var(--sbd-seat-held);
+    color: #92400e;
+    cursor: not-allowed;
+}
+
+.sbd-seat-disabled {
+    background-color: #374151;
+    border-color: #1f2937;
+    color: #e5e7eb;
+    cursor: not-allowed;
+}
+
+.sbd-seat-driver {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 0.65rem;
+    background-color: #0f172a;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Horizontal scrollbar hide for mobile date strips */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Skeleton shimmer */
+.sbd-skeleton {
+    background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+    background-size: 200% 100%;
+    animation: sbdShimmer 1.4s infinite linear;
+}
+@keyframes sbdShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}

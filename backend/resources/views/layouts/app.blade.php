@@ -197,6 +197,16 @@
                         </a>
                     @endcan
 
+                    @can('daily_rides')
+                        <a href="{{ route('dailyRides.index') }}" class="group flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200
+                            {{ request()->is('panel/daily-rides*')
+                                ? 'bg-[#d84e55] text-white shadow-lg border-l-4 border-[#ffb1b5] pl-3'
+                                : 'text-[#b5b5c3] hover:text-white hover:bg-white/5' }}">
+                            <i class="fas fa-route text-base transition-transform group-hover:scale-110"></i>
+                            <span>Daily Rides</span>
+                        </a>
+                    @endcan
+
                     @can('sliders')
                         <a href="{{ route('sliders.index') }}" class="group flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200
                             {{ request()->is('sliders*') || request()->is('panel/sliders*')

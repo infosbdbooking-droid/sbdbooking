@@ -25,6 +25,8 @@ use App\Http\Controllers\SeoRouteController;
 use App\Http\Controllers\SeoFaqController;
 use App\Http\Controllers\SeoSettingsController;
 use App\Http\Controllers\VendorController;
+use App\Http\Controllers\PhysicalVehicleController;
+use App\Http\Controllers\DailyRideController;
 
 
 
@@ -106,6 +108,69 @@ Route::prefix('panel')->group(function () {
             Route::put('/{id}', [CarController::class, 'update'])->name('car.update');
             Route::delete('/{id}', [CarController::class, 'destroy'])->name('car.destroy');
             Route::post('/{id}/changeStatus', [CarController::class, 'changeStatus'])->name('car.changeStatus');
+
+            // Physical Vehicles & Seat Layout Builder inside Car Fleet
+            Route::get('/physical-vehicles/list', [PhysicalVehicleController::class, 'index'])->name('car.vehicles.index');
+            Route::post('/physical-vehicles', [PhysicalVehicleController::class, 'store'])->name('car.vehicles.store');
+            Route::put('/physical-vehicles/{id}', [PhysicalVehicleController::class, 'update'])->name('car.vehicles.update');
+            Route::post('/physical-vehicles/{id}/toggle-status', [PhysicalVehicleController::class, 'toggleStatus'])->name('car.vehicles.toggleStatus');
+            Route::delete('/physical-vehicles/{id}', [PhysicalVehicleController::class, 'destroy'])->name('car.vehicles.destroy');
+            Route::get('/seat-layouts/get', [PhysicalVehicleController::class, 'getLayout'])->name('car.layouts.get');
+            Route::post('/seat-layouts/save', [PhysicalVehicleController::class, 'saveLayout'])->name('car.layouts.save');
+        });
+
+        # Daily Rides (Single page hub with tabs & modals)
+        Route::prefix('daily-rides')->group(function () {
+            Route::get('/', [DailyRideController::class, 'index'])->name('dailyRides.index');
+            Route::get('/summary', [DailyRideController::class, 'summaryStats'])->name('dailyRides.summary');
+
+            // Routes
+            Route::get('/routes', [DailyRideController::class, 'routesList'])->name('dailyRides.routes.list');
+            Route::post('/routes', [DailyRideController::class, 'routeStore'])->name('dailyRides.routes.store');
+            Route::put('/routes/{id}', [DailyRideController::class, 'routeUpdate'])->name('dailyRides.routes.update');
+            Route::post('/routes/{id}/toggle-status', [DailyRideController::class, 'routeToggleStatus'])->name('dailyRides.routes.toggleStatus');
+            Route::post('/routes/{id}/reverse', [DailyRideController::class, 'routeCreateReverse'])->name('dailyRides.routes.reverse');
+
+            // Schedules
+            Route::get('/schedules', [DailyRideController::class, 'schedulesList'])->name('dailyRides.schedules.list');
+            Route::post('/schedules', [DailyRideController::class, 'scheduleStore'])->name('dailyRides.schedules.store');
+            Route::put('/schedules/{id}', [DailyRideController::class, 'scheduleUpdate'])->name('dailyRides.schedules.update');
+            Route::post('/schedules/{id}/toggle-status', [DailyRideController::class, 'scheduleToggleStatus'])->name('dailyRides.schedules.toggleStatus');
+            Route::post('/schedules/{id}/skip-date', [DailyRideController::class, 'scheduleSkipDate'])->name('dailyRides.schedules.skipDate');
+
+            // Trips & Passengers
+            Route::get('/trips', [DailyRideController::class, 'tripsList'])->name('dailyRides.trips.list');
+            Route::post('/trips/generate-now', [DailyRideController::class, 'tripGenerateNow'])->name('dailyRides.trips.generateNow');
+            Route::get('/trips/{id}', [DailyRideController::class, 'tripShow'])->name('dailyRides.trips.show');
+            Route::post('/trips/{id}/status', [DailyRideController::class, 'tripUpdateStatus'])->name('dailyRides.trips.status');
+            Route::get('/trips/{id}/preview-affected', [DailyRideController::class, 'tripPreviewAffected'])->name('dailyRides.trips.previewAffected');
+            Route::post('/trips/{id}/modify', [DailyRideController::class, 'tripModify'])->name('dailyRides.trips.modify');
+            Route::post('/passengers/{passengerId}/boarding', [DailyRideController::class, 'updateBoardingStatus'])->name('dailyRides.passengers.boarding');
+            Route::get('/trips/{tripId}/passengers/pdf', [DailyRideController::class, 'exportPassengersPdf'])->name('dailyRides.passengers.pdf');
+            Route::get('/trips/{tripId}/passengers/excel', [DailyRideController::class, 'exportPassengersExcel'])->name('dailyRides.passengers.excel');
+
+            // Calendar
+            Route::get('/calendar', [DailyRideController::class, 'calendarData'])->name('dailyRides.calendar');
+
+            // Seat Booking & Bookings
+            Route::get('/customers/search', [DailyRideController::class, 'searchCustomers'])->name('dailyRides.customers.search');
+            Route::get('/booking/available-trips', [DailyRideController::class, 'bookingAvailableTrips'])->name('dailyRides.booking.availableTrips');
+            Route::post('/booking/hold', [DailyRideController::class, 'holdSeats'])->name('dailyRides.booking.hold');
+            Route::post('/booking/release', [DailyRideController::class, 'releaseSeats'])->name('dailyRides.booking.release');
+            Route::post('/bookings', [DailyRideController::class, 'storeBooking'])->name('dailyRides.bookings.store');
+            Route::get('/bookings', [DailyRideController::class, 'bookingsList'])->name('dailyRides.bookings.list');
+            Route::get('/bookings/{id}', [DailyRideController::class, 'bookingShow'])->name('dailyRides.bookings.show');
+            Route::get('/bookings/{id}/ticket-pdf', [DailyRideController::class, 'bookingTicketPdf'])->name('dailyRides.bookings.ticketPdf');
+            Route::post('/bookings/{id}/change-seats', [DailyRideController::class, 'bookingChangeSeats'])->name('dailyRides.bookings.changeSeats');
+            Route::post('/bookings/{id}/cancel', [DailyRideController::class, 'bookingCancel'])->name('dailyRides.bookings.cancel');
+            Route::post('/bookings/{id}/payment', [DailyRideController::class, 'bookingRecordPayment'])->name('dailyRides.bookings.payment');
+            Route::post('/bookings/{id}/refund', [DailyRideController::class, 'bookingProcessRefund'])->name('dailyRides.bookings.refund');
+            Route::post('/bookings/{id}/resend-confirmation', [DailyRideController::class, 'bookingResendConfirmation'])->name('dailyRides.bookings.resend');
+
+            // Reports
+            Route::get('/reports', [DailyRideController::class, 'reportsData'])->name('dailyRides.reports');
+            Route::get('/reports/export-excel', [DailyRideController::class, 'exportReportsExcel'])->name('dailyRides.reports.excel');
+            Route::get('/reports/export-pdf', [DailyRideController::class, 'exportReportsPdf'])->name('dailyRides.reports.pdf');
         });
 
 

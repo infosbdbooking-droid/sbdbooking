@@ -52,4 +52,14 @@ class Car extends Model
     {
         return $this->hasMany(CarCharge::class, 'car_id');
     }
+
+    public function physicalVehicles()
+    {
+        return $this->hasMany(PhysicalVehicle::class, 'car_id');
+    }
+
+    public function seatLayouts()
+    {
+        return $this->hasMany(VehicleSeatLayout::class, 'car_id');
+    }
 }

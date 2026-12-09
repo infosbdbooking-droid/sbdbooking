@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\SliderController;
 use App\Http\Controllers\Api\ContactMessageController;
 use App\Http\Controllers\Api\BlogController;
 use App\Http\Controllers\Api\SeoPageController;
+use App\Http\Controllers\Api\DailyRideApiController;
 use App\Http\Controllers\CabOrderWebController;
 
 
@@ -67,5 +68,30 @@ Route::prefix('v1')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/cab-orders',                          [CabOrderController::class, 'myOrders']);
         Route::post('/cab-orders/{orderNumber}/cancel',    [CabOrderController::class, 'cancelOrder']);
+    });
+
+    // ── Daily Rides & Individual Seat Booking APIs ──────────────────────────
+    Route::prefix('daily-rides')->group(function () {
+        Route::get('/routes', [DailyRideApiController::class, 'routes']);
+        Route::get('/dates', [DailyRideApiController::class, 'availableDates']);
+        Route::get('/trips', [DailyRideApiController::class, 'trips']);
+        Route::get('/trips/{id}', [DailyRideApiController::class, 'tripDetail']);
+        Route::get('/trips/{id}/seat-availability', [DailyRideApiController::class, 'seatAvailability']);
+        Route::get('/seat-layouts/{id}', [DailyRideApiController::class, 'seatLayout']);
+        Route::post('/calculate-fare', [DailyRideApiController::class, 'calculateFare']);
+
+        Route::middleware('throttle:30,1')->group(function () {
+            Route::post('/holds', [DailyRideApiController::class, 'holdSeats']);
+            Route::post('/holds/release', [DailyRideApiController::class, 'releaseSeats']);
+            Route::post('/bookings', [DailyRideApiController::class, 'createBooking']);
+            Route::post('/bookings/{bookingNumber}/confirm-payment', [DailyRideApiController::class, 'confirmPayment']);
+            Route::post('/bookings/{bookingNumber}/cancel', [DailyRideApiController::class, 'cancelBooking']);
+        });
+
+        Route::get('/bookings/{bookingNumber}', [DailyRideApiController::class, 'bookingDetail']);
+        Route::get('/bookings/{bookingNumber}/ticket', [DailyRideApiController::class, 'downloadTicket']);
+        Route::get('/bookings/{bookingNumber}/cancellation-preview', [DailyRideApiController::class, 'cancellationPreview']);
+        Route::middleware('auth:sanctum')->get('/my-bookings', [DailyRideApiController::class, 'myBookings']);
+        Route::get('/trips/{id}/passengers', [DailyRideApiController::class, 'passengerList']);
     });
 });

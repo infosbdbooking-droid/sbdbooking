@@ -1,0 +1,234 @@
+{% include 'layouts/header.html' %}
+{% include 'login/login.html' %}
+{% include 'layouts/navbar.html' %}
+
+<main class="bg-[#F5F6F8] min-h-screen py-6 sm:py-10 pb-20">
+  <div class="max-w-3xl mx-auto px-3 sm:px-6">
+
+    <!-- Loading -->
+    <div id="cfLoading" class="bg-white border border-gray-200 rounded-2xl p-6 space-y-4">
+      <div class="sbd-skeleton h-12 w-56 mx-auto rounded-xl"></div>
+      <div class="sbd-skeleton h-40 w-full rounded-xl"></div>
+    </div>
+
+    <!-- Error / Mobile Verification Needed -->
+    <div id="cfVerifyBox" class="hidden bg-white border border-gray-200 rounded-2xl p-6 text-center shadow-sm">
+      <h1 class="text-lg font-bold text-gray-900">View Your Seat Ticket</h1>
+      <p id="cfVerifyMsg" class="text-xs sm:text-sm text-gray-600 mt-1">Enter the 10-digit mobile number used during booking to open this ticket.</p>
+      <div class="max-w-xs mx-auto mt-4 space-y-3">
+        <input type="tel" id="cfVerifyMobile" maxlength="10" placeholder="Enter 10-digit mobile"
+          class="sbd-field w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-xl text-sm text-center">
+        <button type="button" id="btnCfVerify" class="w-full min-h-[44px] bg-[#C43840] hover:bg-[#a92d34] text-white font-bold rounded-xl text-sm">
+          Open Ticket
+        </button>
+      </div>
+    </div>
+
+    <!-- Confirmed Ticket Card -->
+    <div id="cfCard" class="hidden bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+      <div class="bg-emerald-600 text-white px-5 py-6 text-center">
+        <div class="w-12 h-12 mx-auto rounded-full bg-white/20 flex items-center justify-center mb-2">
+          <i class="fa-solid fa-circle-check text-2xl"></i>
+        </div>
+        <h1 id="cfHeadline" class="text-xl sm:text-2xl font-extrabold">Booking Confirmed!</h1>
+        <p class="text-xs sm:text-sm text-white/90 mt-1">Booking ID: <strong id="cfBookingNum">{{ booking_number }}</strong></p>
+      </div>
+
+      <div class="p-5 sm:p-6 space-y-5 text-sm">
+        <!-- Route + QR Verification -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
+          <div class="space-y-1">
+            <h2 id="cfRouteTitle" class="text-base sm:text-lg font-extrabold text-gray-900"></h2>
+            <p id="cfDateTime" class="text-xs sm:text-sm font-semibold text-[#C43840]"></p>
+            <p id="cfVehicleInfo" class="text-xs text-gray-600"></p>
+            <p id="cfBoardingPair" class="text-xs text-gray-700 font-medium"></p>
+          </div>
+          <div class="flex sm:flex-col items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl p-2.5 self-start sm:self-center">
+            <div id="cfQrMatrix" class="w-16 h-16 bg-white p-1 border border-gray-200 rounded" aria-label="Booking verification QR"></div>
+            <span class="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Verify Code</span>
+          </div>
+        </div>
+
+        <!-- Passenger Manifest Table -->
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">Passenger &amp; Seat Details</h3>
+          <div class="overflow-x-auto border border-gray-200 rounded-xl">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-50 text-gray-600 border-b border-gray-200">
+                <tr>
+                  <th class="px-3 py-2">Seat</th>
+                  <th class="px-3 py-2">Passenger</th>
+                  <th class="px-3 py-2">Pickup &rarr; Drop</th>
+                </tr>
+              </thead>
+              <tbody id="cfPaxBody" class="divide-y divide-gray-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Fare & Status -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-gray-50 border border-gray-200 rounded-xl p-3.5 text-xs">
+          <div>
+            <span class="block text-gray-500">Total Fare</span>
+            <strong id="cfTotalFare" class="text-base font-extrabold text-gray-900"></strong>
+          </div>
+          <div>
+            <span class="block text-gray-500">Payment Method / Status</span>
+            <strong id="cfPayStatus" class="text-gray-900 capitalize"></strong>
+          </div>
+          <div>
+            <span class="block text-gray-500">Booking Status</span>
+            <strong id="cfBookingStatus" class="text-emerald-700 uppercase"></strong>
+          </div>
+        </div>
+
+        <!-- Boarding Instructions -->
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-1">
+          <p class="font-bold"><i class="fa-solid fa-circle-info mr-1"></i>Boarding Instructions</p>
+          <p>Please arrive at your pickup point 10 minutes before departure and show this Booking ID (<span class="font-bold">{{ booking_number }}</span>) to the captain.</p>
+        </div>
+
+        <!-- Actions -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
+          <a id="btnDownloadTicketPdf" target="_blank"
+            class="min-h-[44px] px-4 py-2.5 bg-[#C43840] hover:bg-[#a92d34] text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-file-pdf"></i> Download Ticket
+          </a>
+          <button type="button" id="btnShareTicket"
+            class="min-h-[44px] px-4 py-2.5 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-share-nodes"></i> Share Ticket
+          </button>
+          <a href="/bookings"
+            class="min-h-[44px] px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-ticket"></i> My Bookings
+          </a>
+          <a href="/daily-rides"
+            class="min-h-[44px] px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-plus"></i> Book Another Ride
+          </a>
+        </div>
+        <div class="text-center pt-1">
+          <a href="/" class="text-xs font-semibold text-gray-500 hover:text-[#C43840]">&larr; Back to Home</a>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+{% include 'layouts/footer.html' %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const BOOKING_NUM = '{{ booking_number }}';
+  let activeMobile = new URLSearchParams(window.location.search).get('mobile') || '';
+  if (!activeMobile) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('sbd_last_dr_booking') || '{}');
+      if (saved.booking_number === BOOKING_NUM) activeMobile = saved.customer_mobile || '';
+    } catch (e) {}
+  }
+
+  function renderDeterministicQr(seedStr) {
+    // Deterministic compact verification matrix SVG from booking number
+    let cells = '';
+    const size = 9;
+    let hash = 2166136261;
+    for (let i = 0; i < seedStr.length; i++) {
+      hash ^= seedStr.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const corner = (r < 3 && c < 3) || (r < 3 && c > size - 4) || (r > size - 4 && c < 3);
+        const bit = ((hash >>> ((r * size + c) % 24)) & 1) === 1;
+        if (corner || bit) {
+          cells += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`;
+        }
+      }
+    }
+    $('#cfQrMatrix').html(`<svg viewBox="0 0 ${size} ${size}" class="w-full h-full">${cells}</svg>`);
+  }
+
+  function loadConfirmation(mob = '') {
+    $('#cfVerifyBox, #cfCard').addClass('hidden');
+    $('#cfLoading').removeClass('hidden');
+
+    const tk = localStorage.getItem('customer_token');
+    const headers = tk ? { Authorization: 'Bearer ' + tk } : {};
+    const params = mob ? { mobile: mob } : {};
+
+    $.ajax({
+      url: `/proxy/daily-rides/bookings/${encodeURIComponent(BOOKING_NUM)}`,
+      type: 'GET',
+      headers,
+      data: params
+    }).done(res => {
+      $('#cfLoading').addClass('hidden');
+      if (res.status !== 1 || !res.data) {
+        $('#cfVerifyBox').removeClass('hidden');
+        return;
+      }
+      const b = res.data;
+      const t = b.trip || {};
+      const r = t.route || {};
+
+      if (b.booking_status === 'cancelled') {
+        $('#cfHeadline').text('Booking Cancelled');
+      }
+      const fmtPlace = window.sbdShortPlace || (s => s);
+      $('#cfBookingNum').text(b.booking_number);
+      $('#cfRouteTitle').text(`${fmtPlace(r.from_location || '', 26)} → ${fmtPlace(r.to_location || '', 26)}`);
+      $('#cfDateTime').text(`${String(t.journey_date || '').slice(0, 10)} · Departure: ${window.sbdFmtTime ? window.sbdFmtTime(t.departure_time) : String(t.departure_time || '').slice(0, 5)}`);
+      $('#cfVehicleInfo').text(`${t.car?.car_name || 'Vehicle'} (${t.physical_vehicle?.registration_number || 'Assigned Vehicle'})`);
+      $('#cfBoardingPair').text(`Pickup: ${fmtPlace(b.pickup_point, 28)} · Drop: ${fmtPlace(b.drop_point, 28)}`);
+
+      let pRows = '';
+      (b.passengers || []).forEach(p => {
+        pRows += `<tr>
+          <td class="px-3 py-2 font-bold text-[#C43840]">${p.seat_number}</td>
+          <td class="px-3 py-2 font-semibold text-gray-900">${p.passenger_name} <span class="text-gray-400 font-normal">(${p.mobile})</span></td>
+          <td class="px-3 py-2 text-gray-600">${p.pickup_point} &rarr; ${p.drop_point}</td>
+        </tr>`;
+      });
+      $('#cfPaxBody').html(pRows);
+
+      $('#cfTotalFare').text('₹' + parseFloat(b.total_fare || 0).toLocaleString('en-IN'));
+      $('#cfPayStatus').text(`${(b.payment_method || '').replace(/_/g, ' ')} · ${b.payment_status}`);
+      $('#cfBookingStatus').text(b.booking_status);
+
+      const ticketUrl = `/proxy/daily-rides/bookings/${encodeURIComponent(b.booking_number)}/ticket?stream=1` +
+        (tk ? `&token=${encodeURIComponent(tk)}` : `&mobile=${encodeURIComponent(mob || b.customer_mobile)}`);
+      $('#btnDownloadTicketPdf').attr('href', ticketUrl);
+
+      renderDeterministicQr(b.booking_number);
+      $('#cfCard').removeClass('hidden');
+
+      $('#btnShareTicket').off('click').on('click', () => {
+        const shareText = `SBD Seat Ticket ${b.booking_number}: ${r.from_location} to ${r.to_location} on ${String(t.journey_date || '').slice(0, 10)} | Seats: ${(b.seat_numbers_json || []).join(', ')}`;
+        if (navigator.share) {
+          navigator.share({ title: `SBD Ticket ${b.booking_number}`, text: shareText, url: window.location.href });
+        } else if (navigator.clipboard) {
+          navigator.clipboard.writeText(shareText + ' ' + window.location.href);
+          if ($.toastr) $.toastr.success('Ticket details copied to clipboard');
+        }
+      });
+    }).fail(() => {
+      $('#cfLoading').addClass('hidden');
+      $('#cfVerifyBox').removeClass('hidden');
+    });
+  }
+
+  $('#btnCfVerify').on('click', () => {
+    const m = $('#cfVerifyMobile').val().trim();
+    if (!/^\d{10}$/.test(m)) {
+      $('#cfVerifyMsg').text('Enter a valid 10-digit mobile number.');
+      return;
+    }
+    activeMobile = m;
+    loadConfirmation(m);
+  });
+
+  loadConfirmation(activeMobile);
+});
+</script>

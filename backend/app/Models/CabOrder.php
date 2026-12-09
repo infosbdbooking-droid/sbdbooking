@@ -23,6 +23,7 @@ class CabOrder extends Model
 
         // Car
         'car_id',
+        'physical_vehicle_id',
         'car_name',
 
         // Trip
@@ -134,6 +135,11 @@ class CabOrder extends Model
     public function car(): BelongsTo
     {
         return $this->belongsTo(Car::class, 'car_id');
+    }
+
+    public function physicalVehicle(): BelongsTo
+    {
+        return $this->belongsTo(PhysicalVehicle::class, 'physical_vehicle_id');
     }
 
     public function payments()
